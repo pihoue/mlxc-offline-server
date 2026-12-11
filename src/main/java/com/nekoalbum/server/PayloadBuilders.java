@@ -150,11 +150,11 @@ public final class PayloadBuilders {
         long now = System.currentTimeMillis() / 1000L;
         long zeroTime = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
 
-        String playerName = save.getString("player_name", save.isFullTest() ? "LocalPlayer" : "");
+        String playerName = save.getString("player_name", save.isFullTest() ? "LocalPlayer" : "新晋铲屎官");
         int level = save.getInt("level", save.isFullTest() ? 30 : 1);
         int iconId = save.getInt("icon_id", 1);
-        long masterUid = save.getLong("master_nekomm", save.isFullTest() ? 1001001L : 0L);
-        int plotRoute = save.getInt("plot_route", save.isFullTest() ? 1001 : 0);
+        long masterUid = save.getLong("master_nekomm", 1001001L);
+        int plotRoute = save.getInt("plot_route", save.isFullTest() ? 2 : 999);
         int lobbyId = save.getInt("lobby_id", 1);
         int days = save.getInt("days", save.isFullTest() ? 7 : 1);
         int tutorialSkip = save.getInt("tutorial_skip", save.isFullTest() ? 1 : 0);
@@ -198,7 +198,9 @@ public final class PayloadBuilders {
         for (int pid : save.getIntList("completed_plots", List.of())) {
             plotComp.writeInt(1, pid);
         }
-        ProtoWire.Writer preparePlot = ProtoWire.writer().writeInt(1, 1001).writeInt(2, 0);
+        ProtoWire.Writer preparePlotMan = ProtoWire.writer().writeInt(1, 0).writeInt(2, 10001);
+        ProtoWire.Writer preparePlotWoman = ProtoWire.writer().writeInt(1, 1).writeInt(2, 20001);
+        ProtoWire.Writer preparePlotNone = ProtoWire.writer().writeInt(1, 2).writeInt(2, 10001);
 
         ProtoWire.Writer subQuest = ProtoWire.writer()
                 .writeInt(1, 1).writeInt(2, 1).writeSint(3, 1).writeInt(4, 0);
@@ -242,7 +244,9 @@ public final class PayloadBuilders {
                 .writeInt(25, tutorialSkip)
                 .writeInt(26, lobbyId)
                 .writeMsg(27, entrustQuests)
-                .writeMsg(30, preparePlot)
+                .writeMsg(30, preparePlotMan)
+                .writeMsg(30, preparePlotWoman)
+                .writeMsg(30, preparePlotNone)
                 .writeInt(32, plotRoute)
                 .writeMsg(36, cumulativeSignIn);
 
@@ -254,9 +258,6 @@ public final class PayloadBuilders {
     }
 
     public byte[] buildLobbyLoginRsp(long accountId, LocalSave save) {
-        if (!save.getBoolean("role_created", true)) {
-            return ProtoWire.writer().writeInt(1, 7).toByteArray();
-        }
         return ProtoWire.writer()
                 .writeInt(1, 0)
                 .writeBytes(2, buildPlayerInfo(accountId, save))

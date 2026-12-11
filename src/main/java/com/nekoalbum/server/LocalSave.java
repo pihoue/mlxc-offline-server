@@ -48,17 +48,17 @@ public final class LocalSave {
 
         Map<String, Object> assets = new LinkedHashMap<>();
         if ("fresh_new".equalsIgnoreCase(template)) {
-            d.put("player_name", "");
+            d.put("player_name", "新晋铲屎官");
             d.put("icon_id", 1L);
             d.put("role_created", false);
             d.put("new_create", true);
             d.put("level", 1L);
             d.put("days", 1L);
-            d.put("master_nekomm", 0L);
-            d.put("plot_route", 0L);
+            d.put("master_nekomm", 1001001L);
+            d.put("plot_route", 999L); // PLOT_UNKONWN -> triggers LobbyReadyForNewAccount + Tutorial1_1_StartAnimation
             d.put("tutorial_skip", 0L);
             d.put("tutorial_ids", new ArrayList<>());
-            d.put("unlocked_nekos", new ArrayList<>());
+            d.put("unlocked_nekos", new ArrayList<>(List.of(1001L))); // starter catgirl: 琉璃 (1001)
             d.put("unlocked_functions", new ArrayList<>());
             d.put("unlocked_cgs", new ArrayList<>());
             assets.put("1", 1000L);   // AT_COIN
@@ -81,7 +81,7 @@ public final class LocalSave {
             d.put("level", 30L);
             d.put("days", 7L);
             d.put("master_nekomm", 1001001L);
-            d.put("plot_route", 1001L);
+            d.put("plot_route", 2L); // PLOT_NONE (already past initial onboarding)
             d.put("tutorial_skip", 1L);
             assets.put("1", 999999L);   // AT_COIN
             assets.put("2", 99999L);    // AT_DIAMOND

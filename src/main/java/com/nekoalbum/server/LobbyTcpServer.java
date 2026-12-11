@@ -124,20 +124,35 @@ public final class LobbyTcpServer {
                 }
                 sessionAcc[0] = accNum;
                 save = accounts.getSave(accNum);
+                boolean firstLogin = !save.getBoolean("role_created", true);
                 byte[] rsp = builders.buildLobbyLoginRsp(accNum, save);
                 sendPacket(out, 20002, rsp, seqId);
-                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d template=%s roleCreated=%s len=%d%n",
-                        accNum, save.getTemplate(), save.getBoolean("role_created", true), rsp.length);
-
-                if (save.getBoolean("role_created", true)) {
-                    byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
-                    sendPacket(out, 50008, unlockRsp, 0);
-                    sendPacket(out, 50106, unlockRsp, 0);
-                    byte[] syncRsp = builders.buildPlayerDataSyncNekomms(save);
-                    sendPacket(out, 1999, syncRsp, 0);
-                    System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d | cmd=1999 (NK_PLAYER_DATA_SYNC) len=%d%n",
-                            save.getUnlockedFunctionIds().size(), unlockRsp.length, syncRsp.length);
+                if (firstLogin) {
+                    save.put("role_created", true);
                 }
+                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d template=%s firstLogin=%s plotRoute=%d len=%d%n",
+                        accNum, save.getTemplate(), firstLogin, save.getInt("plot_route", 999), rsp.length);
+
+                byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
+                sendPacket(out, 50008, unlockRsp, 0);
+                sendPacket(out, 50106, unlockRsp, 0);
+                byte[] syncRsp = builders.buildPlayerDataSyncNekomms(save);
+                sendPacket(out, 1999, syncRsp, 0);
+                System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d | cmd=1999 (NK_PLAYER_DATA_SYNC) len=%d%n",
+                        save.getUnlockedFunctionIds().size(), unlockRsp.length, syncRsp.length);
+            }
+            case 30107 -> { // CHOOSE_PLOT_ROUTE_REQ
+                int routeNekoId = f.getInt(1, 2); // PLOT_MAN=0, PLOT_WOMAN=1, PLOT_NONE=2
+                save.put("plot_route", (long) routeNekoId);
+                int nextPlotId = (routeNekoId == 1) ? 20001 : 10001;
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0)
+                        .writeInt(2, routeNekoId)
+                        .writeInt(4, nextPlotId)
+                        .toByteArray();
+                sendPacket(out, 30108, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=30108 (CHOOSE_PLOT_ROUTE_RSP) account=%d nekoid=%d nextPlotId=%d%n",
+                        sessionAcc[0], routeNekoId, nextPlotId);
             }
             case 50007, 50105 -> { // (NEW_)NK_GET_UNLOCK_FUNCTION_LIST_REQ
                 byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
@@ -288,35 +303,35 @@ public final class LobbyTcpServer {
             // ---------- Fashion & Dress-Up ----------
             case 3181 -> { // NK_QUERY_FASHION_REQ
                 int scene = f.getInt(1, 1), nk = f.getInt(2, 1001);
-                sendPacket(out, 3182, builders.buildFashionListRsp(nk, scene, false), seqId);
+                sendPacket(out, 3182, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
             case 3183 -> { // NK_FASHION_WEAR_REQ
                 int nk = f.getInt(1, 1001), fid = f.getInt(2, 0), scene = f.getInt(3, 1);
                 List<Integer> cur = new ArrayList<>(save.getWearingFashions(nk, scene));
                 if (fid > 0 && !cur.contains(fid)) cur.add(fid);
                 save.setWearingFashions(nk, scene, cur);
-                sendPacket(out, 3184, builders.buildFashionListRsp(nk, scene, false), seqId);
+                sendPacket(out, 3184, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
             case 3185 -> { // NK_FASHION_TAKE_OFF_REQ
                 int nk = f.getInt(1, 1001), fid = f.getInt(2, 0), scene = f.getInt(3, 1);
                 List<Integer> cur = new ArrayList<>(save.getWearingFashions(nk, scene));
                 cur.removeIf(x -> x == fid);
                 save.setWearingFashions(nk, scene, cur);
-                sendPacket(out, 3186, builders.buildFashionListRsp(nk, scene, false), seqId);
+                sendPacket(out, 3186, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
             case 3187 -> { // NK_QUERY_WEARING_FASHION_REQ
                 int scene = f.getInt(1, 1), nk = f.getInt(2, 1001);
-                sendPacket(out, 3188, builders.buildFashionListRsp(nk, scene, true), seqId);
+                sendPacket(out, 3188, builders.buildFashionListRsp(save, nk, scene, true), seqId);
             }
             case 3189 -> { // NK_FASHION_TAKE_OFF_ALL_REQ
                 int nk = f.getInt(1, 1001), scene = f.getInt(2, 1);
                 save.setWearingFashions(nk, scene, List.of());
-                sendPacket(out, 3190, builders.buildFashionListRsp(nk, scene, false), seqId);
+                sendPacket(out, 3190, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
             case 3239 -> { // NK_FASHION_SUGGEST_WEAR_REQ
                 int nk = f.getInt(1, 1001), scene = f.getInt(3, 1);
                 save.setWearingFashions(nk, scene, f.getIntList(2));
-                sendPacket(out, 3240, builders.buildFashionListRsp(nk, scene, false), seqId);
+                sendPacket(out, 3240, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
 
             // ---------- Items, Gashapon & Shops ----------
@@ -496,11 +511,6 @@ public final class LobbyTcpServer {
                 if (pid > 0) save.addUniqueInt("completed_plots", pid);
                 sendPacket(out, 30106, ProtoWire.writer().writeSint(1, 0).writeInt(2, pid).writeInt(3, pid > 0 ? pid + 1 : 0).toByteArray(), seqId);
             }
-            case 30107 -> { // CHOOSE_PLOT_ROUTE_REQ
-                int nid = f.getInt(1, 1001);
-                save.put("plot_route", (long) nid);
-                sendPacket(out, 30108, ProtoWire.writer().writeInt(1, 0).writeInt(2, nid).writeInt(4, 0).toByteArray(), seqId);
-            }
             case 30203 -> sendPacket(out, 30204, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
             case 30205 -> sendPacket(out, 30206, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
             case 3511 -> { // NK_RANDOM_EVENT_START_REQ
@@ -573,7 +583,7 @@ public final class LobbyTcpServer {
             case 3087 -> sendPacket(out, 3088, ProtoWire.writer().writeSint(1, 0).writeInt(2, 0).writeInt(3, 0).writeInt(5, 0).writeInt(6, 0).toByteArray(), seqId);
             case 3027 -> { // NK_PERSONAL_MOMENT_INFO_REQ
                 ProtoWire.Writer info = ProtoWire.writer()
-                        .writeInt(1, 100001).writeString(2, save.getString("player_name", "LocalPlayer"))
+                        .writeInt(1, sessionAcc[0]).writeString(2, save.getString("player_name", "LocalPlayer"))
                         .writeString(3, "").writeString(4, "Local offline research").writeSint(5, 0);
                 sendPacket(out, 3028, ProtoWire.writer().writeMsg(1, info).writeInt(2, 0).writeInt(3, 0).writeInt(4, 0).toByteArray(), seqId);
             }
