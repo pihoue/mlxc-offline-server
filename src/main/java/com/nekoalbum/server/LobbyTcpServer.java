@@ -139,8 +139,9 @@ public final class LobbyTcpServer {
                 byte[] rsp = ProtoWire.resultOkInt();
                 sendPacket(out, 20004, rsp, seqId);
             }
-            case 50003 -> { // NK_RED_DOT_REQ (field 1 is repeated message red_dot_info -> wire type 2 empty msg)
-                sendPacket(out, 50004, new byte[]{0x0A, 0x00}, seqId);
+            case 50003 -> { // NK_RED_DOT_REQ: send valid red_dot_info{type=1, result=0} so Account.lua never indexes nil
+                byte[] dot = ProtoWire.writer().writeSint(1, 1).writeSint(2, 0).toByteArray();
+                sendPacket(out, 50004, ProtoWire.writer().writeBytes(1, dot).toByteArray(), seqId);
             }
             case 50101 -> sendPacket(out, 50102, ProtoWire.resultOkInt(), seqId); // NK_CODE_REPAIR_REQ
 
@@ -221,7 +222,7 @@ public final class LobbyTcpServer {
                 sendPacket(out, 3072, rsp, seqId);
             }
             case 3125 -> sendPacket(out, 3126, ProtoWire.resultOkInt(), seqId); // NK_RECEIVE_TRAVEL_REWARD_ALL_REQ
-            case 3127 -> sendPacket(out, 3128, ProtoWire.resultOkInt(), seqId); // NK_RECEIVE_TRAVEL_AND_STUDY_REWARD_ALL_REQ
+            case 3127 -> sendPacket(out, 3128, ProtoWire.writer().writeInt(5, 0).toByteArray(), seqId); // NK_RECEIVE_TRAVEL_AND_STUDY_REWARD_ALL_REQ (result=5)
             case 3931 -> { // NK_TRAVEL_ROUTE_DATA_REQ
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0).writeInt(3, now + 3600).writeInt(5, 0).writeInt(7, 0).writeInt(8, 0)
@@ -556,6 +557,45 @@ public final class LobbyTcpServer {
             }
             case 60007 -> sendPacket(out, 60008, ProtoWire.writer().writeSint(1, 0).writeInt(2, 1).writeBytes(3, new byte[0]).toByteArray(), seqId);
             case 62107 -> sendPacket(out, 62108, ProtoWire.writer().writeInt(1, f.getInt(1, 1001)).toByteArray(), seqId);
+
+            // ---------- Liuli Grocery Shop Events, Suit-Up, Quests, Treasures & Work/Employ ----------
+            case 4215 -> { // NK_SUIT_UP_REQ
+                int nkId = f.getInt(3, 1001);
+                List<Integer> fids = f.getIntList(2);
+                if (!fids.isEmpty()) save.setWearingFashions(nkId, 1, fids);
+                sendPacket(out, 4216, ProtoWire.resultOkInt(), seqId);
+            }
+            case 4217 -> sendPacket(out, 4218, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // QUEST_GROUP_REWARD
+            case 4219 -> sendPacket(out, 4220, ProtoWire.writer().writeInt(2, 0).toByteArray(), seqId); // SHOP_EVENT_OPTION_RSP (result=2, fixes Liuli Grocery Shop!)
+            case 4221 -> { // SHOP_EVENT_REWARD_REQ (result=2)
+                int optId = f.getInt(1, 0);
+                byte[] rsp = ProtoWire.writer()
+                        .writeBytes(1, builders.buildRewardData(1, 1, 500))
+                        .writeInt(2, 0).writeInt(3, 1).writeInt(4, optId).toByteArray();
+                sendPacket(out, 4222, rsp, seqId);
+            }
+            case 4223 -> sendPacket(out, 4224, ProtoWire.resultOkInt(), seqId); // VISIT_TRAVEL_PANEL
+            case 4225 -> sendPacket(out, 4226, ProtoWire.resultOkInt(), seqId); // VISIT_TRAVEL_REPO
+            case 4229 -> sendPacket(out, 4230, ProtoWire.resultOkInt(), seqId); // RECYCLE_CAT
+            case 3021 -> sendPacket(out, 3022, ProtoWire.writer().writeInt(3, 0).toByteArray(), seqId); // NK_SUBSCRIBE_RSP (result=3)
+            case 4401 -> sendPacket(out, 4402, ProtoWire.resultOkInt(), seqId); // NK_QUICK_UNSUBSCRIBE
+            case 3075 -> sendPacket(out, 3076, ProtoWire.writer().writeSint(3, 0).toByteArray(), seqId); // NK_NEKOMM_CHANGE_STATE_RSP (result=3)
+            case 3097 -> sendPacket(out, 3098, ProtoWire.writer().writeInt(3, 0).toByteArray(), seqId); // NK_ASK_HEARSAY_INFO_RSP (result=3)
+            case 3159 -> sendPacket(out, 3160, ProtoWire.writer().writeInt(3, 0).toByteArray(), seqId); // NK_ASK_ARENA_MUSIC_DANCE_ACTION_RSP (result=3)
+            case 3161 -> sendPacket(out, 3162, ProtoWire.resultOkInt(), seqId);
+            case 3163 -> sendPacket(out, 3164, ProtoWire.resultOkInt(), seqId);
+            case 3165 -> sendPacket(out, 3166, ProtoWire.resultOkInt(), seqId);
+            case 3167 -> sendPacket(out, 3168, ProtoWire.resultOkInt(), seqId);
+            case 3251 -> sendPacket(out, 3252, ProtoWire.writer().writeInt(4, 0).toByteArray(), seqId); // NK_ASK_EMPLOY_INFO_RSP (result=4)
+            case 3253 -> sendPacket(out, 3254, ProtoWire.writer().writeInt(3, 0).toByteArray(), seqId); // NK_ASK_EMPLOY_REFRESH_INFO_RSP (result=3)
+            case 3255 -> sendPacket(out, 3256, ProtoWire.writer().writeInt(6, 0).toByteArray(), seqId); // NK_ASK_CUR_WORK_INFO_RSP (result=6)
+            case 3257 -> sendPacket(out, 3258, ProtoWire.writer().writeInt(6, 0).toByteArray(), seqId); // NK_ASK_GET_WORK_EARN_RSP (result=6)
+            case 3261 -> sendPacket(out, 3262, ProtoWire.resultOkInt(), seqId); // NK_EMPLOY_WORK
+            case 3263 -> sendPacket(out, 3264, ProtoWire.resultOkInt(), seqId); // NK_UNLOCK_EMPLOY
+            case 3501 -> sendPacket(out, 3502, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // NK_QUEST_RECEIVE_REWARD_RSP (result=2)
+            case 3505 -> sendPacket(out, 3506, ProtoWire.resultOkInt(), seqId); // NK_QUEST_RECEIVE_ALL_REWARD
+            case 62001 -> sendPacket(out, 62002, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // TREASURE_UPDATE_RSP (result=2)
+            case 62003 -> sendPacket(out, 62004, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // TREASURE_ACTIVE_RSP (result=2)
 
             default -> {
                 int rspId = cmdId + 1;
