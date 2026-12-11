@@ -19,25 +19,36 @@
   ```powershell
   java -jar .\dist\neko-server.jar --self-test --project-root ..
   ```
+- **指定启动账号与模板（`full_test` 满图鉴 / `fresh_new` 纯净新号）**：
+  ```powershell
+  java -jar .\dist\neko-server.jar --project-root .. --account 100002 --template fresh_new
+  ```
 
 ## 服务端口
 
 | 服务 | 默认端口 | 说明 |
 |---|---:|---|
-| Login / Config HTTP | `17810` | `versionT.bin`、`SDKConfig`、`/debuglogin`、`/giantfun` 等 |
+| Login / Config HTTP | `17810` | `versionT.bin`、`SDKConfig`、`/debuglogin`、`/giantfun` 及 `/admin` 账号切换面板 |
 | Notice HTTP | `17610` | `/read_notice.py` 公告接口 |
 | Lobby TCP | `18080` | 12 字节大端头 + Protobuf 主协议通道（单包限制 `1..65000` 字节） |
 
+## 多账号切换与存档隔离
+
+- **Web 管理面板**：启动服务端后浏览器访问 `http://127.0.0.1:17810/admin`，支持一键在 `100001`（`full_test` 满图鉴测试号）与 `100002`（`fresh_new` 纯净新号）之间切换、新建独立账号或重置存档，无需修改 APK。
+- **JSON API**：`/admin/accounts`、`/admin/switch?id=100002`、`/admin/create?template=fresh_new&activate=1`、`/admin/reset?id=100002`。
+- **存档隔离**：所有账号独立持久化于 `saves/<account_id>.json`（索引在 `saves/accounts.json`），首次启动自动将旧版 `local_save.json` 迁移至 `100001`。
+
 ## 模块结构
 
-- `Main.java`：命令行参数解析、配置加载与 HTTP/TCP 三服务生命周期管理
+- `Main.java`：命令行参数解析（含 `--account` / `--template`）、配置加载与 HTTP/TCP 三服务生命周期管理
+- `AccountManager.java`：多账号索引与模板管理（`full_test` / `fresh_new`）、独立存档加载与热切换
 - `ProtoWire.java`：零依赖 Protobuf Wire 编解码器
 - `JsonMini.java`：轻量 JSON 解析与序列化器
 - `GameTables.java`：解析 `../unpacked/table_data/*.bytes`（21 位猫娘、101 张 CG、2,701 件时装、226 类商店/3,385 商品、256 首曲目、238 个舞蹈动作、88 个功能开关、240 关 PVE、112 个互动动作、513 种道具）与 `../tools/proto_enums.json`
-- `LocalSave.java`：线程安全本地存档（`local_save.json`，首次启动自动从 `../server/local_save.json` 迁移）
-- `HttpServers.java`：虚拟线程 HTTP 登录/配置与公告服
-- `PayloadBuilders.java`：玩家登录包、`1999` 同步包、猫娘信息（含舞蹈动作集与形态品质）、时装、舞蹈动作构造器
-- `LobbyTcpServer.java`：虚拟线程 TCP 大厅服务，已覆盖 **195+ 对显式协议**（含全部非 field-1 `result` 协议）与 `*_REQ -> *_RSP` 安全兜底
+- `LocalSave.java`：线程安全单账号本地存档（`saves/<account_id>.json`）
+- `HttpServers.java`：虚拟线程 HTTP 登录/配置、`/admin` 账号管理面板与公告服
+- `PayloadBuilders.java`：玩家登录/创角包、`1999` 同步包、猫娘信息（含舞蹈动作集与形态品质）、时装、舞蹈动作构造器
+- `LobbyTcpServer.java`：虚拟线程 TCP 大厅服务，已覆盖 **195+ 对显式协议**（含全部非 field-1 `result` 协议与新号 `20003..20006` 创角/选初始猫灵、`50005/50103` 功能解锁、`3133/3137` 新手引导、`41001..41004` KV 持久化）与 `*_REQ -> *_RSP` 安全兜底
 
 ## 已支持核心系统
 

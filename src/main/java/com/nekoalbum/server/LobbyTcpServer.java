@@ -15,17 +15,17 @@ public final class LobbyTcpServer {
     private final String bindHost;
     private final int port;
     private final GameTables tables;
-    private final LocalSave save;
+    private final AccountManager accounts;
     private final PayloadBuilders builders;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private volatile ServerSocket serverSocket;
     private volatile boolean running = false;
 
-    public LobbyTcpServer(String bindHost, int port, GameTables tables, LocalSave save, PayloadBuilders builders) {
+    public LobbyTcpServer(String bindHost, int port, GameTables tables, AccountManager accounts, PayloadBuilders builders) {
         this.bindHost = bindHost;
         this.port = port;
         this.tables = tables;
-        this.save = save;
+        this.accounts = accounts;
         this.builders = builders;
     }
 
@@ -58,6 +58,7 @@ public final class LobbyTcpServer {
     private void handleClient(Socket sock) {
         SocketAddress peer = sock.getRemoteSocketAddress();
         System.out.println("[TCP-LOBBY] Connected: " + peer);
+        long[] sessionAcc = new long[]{accounts.getActiveAccountId()};
         try (sock;
              DataInputStream in = new DataInputStream(new BufferedInputStream(sock.getInputStream()));
              OutputStream out = new BufferedOutputStream(sock.getOutputStream())) {
@@ -82,7 +83,7 @@ public final class LobbyTcpServer {
                 String cmdName = tables.idToName.getOrDefault(cmdId, "UNKNOWN_" + cmdId);
                 System.out.printf("[TCP-LOBBY] RECV cmd=%d (%s) len=%d seq=%d ts=%d%n", cmdId, cmdName, bodyLen, seqId, ts);
 
-                dispatch(out, cmdId, cmdName, body, seqId);
+                dispatch(out, cmdId, cmdName, body, seqId, sessionAcc);
             }
         } catch (Exception e) {
             System.out.println("[TCP-LOBBY] Error (" + peer + "): " + e.getMessage());
@@ -103,9 +104,10 @@ public final class LobbyTcpServer {
         out.flush();
     }
 
-    private void dispatch(OutputStream out, int cmdId, String cmdName, byte[] body, int seqId) throws IOException {
+    private void dispatch(OutputStream out, int cmdId, String cmdName, byte[] body, int seqId, long[] sessionAcc) throws IOException {
         ProtoWire.DecodedFields f = ProtoWire.decode(body);
         long now = System.currentTimeMillis() / 1000L;
+        LocalSave save = accounts.getSave(sessionAcc[0]);
 
         switch (cmdId) {
             case 1051 -> { // PING_REQ
@@ -115,31 +117,71 @@ public final class LobbyTcpServer {
                 System.out.printf("[TCP-LOBBY] SEND cmd=1052 (PING_RSP) ping_id=%d len=%d%n", pingId, rsp.length);
             }
             case 20001 -> { // LOBBY_LOGIN_REQ
-                String accStr = f.getString(1, "100001");
-                long accNum = 100001L;
-                try { accNum = Long.parseLong(accStr); } catch (NumberFormatException ignored) {}
-                byte[] rsp = builders.buildLobbyLoginRsp(accNum);
+                String accStr = f.getString(1, "");
+                long accNum = accounts.getActiveAccountId();
+                if (!accStr.isBlank()) {
+                    try { accNum = Long.parseLong(accStr.trim()); } catch (NumberFormatException ignored) {}
+                }
+                sessionAcc[0] = accNum;
+                save = accounts.getSave(accNum);
+                byte[] rsp = builders.buildLobbyLoginRsp(accNum, save);
                 sendPacket(out, 20002, rsp, seqId);
-                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d len=%d%n", accNum, rsp.length);
+                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d template=%s roleCreated=%s len=%d%n",
+                        accNum, save.getTemplate(), save.getBoolean("role_created", true), rsp.length);
 
-                byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
-                sendPacket(out, 50008, unlockRsp, 0);
-                sendPacket(out, 50106, unlockRsp, 0);
-                byte[] syncRsp = builders.buildPlayerDataSyncNekomms();
-                sendPacket(out, 1999, syncRsp, 0);
-                System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d | cmd=1999 (NK_PLAYER_DATA_SYNC) len=%d%n",
-                        tables.allFunctionIds.size(), unlockRsp.length, syncRsp.length);
+                if (save.getBoolean("role_created", true)) {
+                    byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
+                    sendPacket(out, 50008, unlockRsp, 0);
+                    sendPacket(out, 50106, unlockRsp, 0);
+                    byte[] syncRsp = builders.buildPlayerDataSyncNekomms(save);
+                    sendPacket(out, 1999, syncRsp, 0);
+                    System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d | cmd=1999 (NK_PLAYER_DATA_SYNC) len=%d%n",
+                            save.getUnlockedFunctionIds().size(), unlockRsp.length, syncRsp.length);
+                }
             }
             case 50007, 50105 -> { // (NEW_)NK_GET_UNLOCK_FUNCTION_LIST_REQ
-                byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
+                byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
                 int rspId = (cmdId == 50007) ? 50008 : 50106;
                 sendPacket(out, rspId, unlockRsp, seqId);
                 System.out.printf("[TCP-LOBBY] SEND cmd=%d (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d%n",
-                        rspId, tables.allFunctionIds.size(), unlockRsp.length);
+                        rspId, save.getUnlockedFunctionIds().size(), unlockRsp.length);
+            }
+            case 50005, 50103 -> { // (NEW_)NK_UNLOCK_FUNCTION_REQ
+                int fid = (int) f.getSint(1, 0);
+                if (fid <= 0) fid = f.getInt(1, 0);
+                if (fid > 0) save.addUniqueInt("unlocked_functions", fid);
+                sendPacket(out, cmdId + 1, ProtoWire.resultOkSint(), seqId);
+                if (fid > 0) {
+                    int pushCmd = (cmdId == 50005) ? 50010 : 50108;
+                    sendPacket(out, pushCmd, ProtoWire.writer().writeSint(1, fid).toByteArray(), 0);
+                }
             }
             case 20003 -> { // LOBBY_CREATE_PLAYER_REQ
-                byte[] rsp = ProtoWire.resultOkInt();
-                sendPacket(out, 20004, rsp, seqId);
+                String name = f.getString(1, "LocalPlayer");
+                int iconId = f.getInt(2, 1);
+                if (!name.isBlank()) save.put("player_name", name);
+                save.put("icon_id", (long) iconId);
+                sendPacket(out, 20004, ProtoWire.resultOkInt(), seqId);
+            }
+            case 20005 -> { // LOBBY_CREATE_CHARACTER_REQ
+                int initCharId = f.getInt(1, 0);
+                int starterTypeId = initCharId > 0 ? initCharId : 1001;
+                save.addUniqueInt("unlocked_nekos", starterTypeId);
+                save.put("master_nekomm", (long) starterTypeId * 1000L + 1L);
+                save.put("role_created", true);
+                save.put("new_create", true);
+                if (save.getString("player_name", "").isBlank()) {
+                    save.put("player_name", "新晋铲屎官");
+                }
+                byte[] rsp = builders.buildCreateCharacterRsp(sessionAcc[0], save);
+                sendPacket(out, 20006, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=20006 (LOBBY_CREATE_CHARACTER_RSP) account=%d starter=%d len=%d%n",
+                        sessionAcc[0], starterTypeId, rsp.length);
+                byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
+                sendPacket(out, 50008, unlockRsp, 0);
+                sendPacket(out, 50106, unlockRsp, 0);
+                byte[] syncRsp = builders.buildPlayerDataSyncNekomms(save);
+                sendPacket(out, 1999, syncRsp, 0);
             }
             case 50003 -> { // NK_RED_DOT_REQ: send valid red_dot_info{type=1, result=0} so Account.lua never indexes nil
                 byte[] dot = ProtoWire.writer().writeSint(1, 1).writeSint(2, 0).toByteArray();
@@ -150,8 +192,9 @@ public final class LobbyTcpServer {
             // ---------- Catgirl Room, Touch, Travel, Hatch & Cattery ----------
             case 3001 -> { // NK_CAT_HATCH_REQ
                 int typeId = tables.allNekoTypeIds.get(ThreadLocalRandom.current().nextInt(tables.allNekoTypeIds.size()));
+                save.addUniqueInt("unlocked_nekos", typeId);
                 byte[] rsp = ProtoWire.writer()
-                        .writeBytes(1, builders.buildPlayerNekomm(typeId))
+                        .writeBytes(1, builders.buildPlayerNekomm(save, typeId))
                         .writeBytes(3, builders.buildRewardData(1, 1, 500))
                         .writeInt(4, typeId)
                         .toByteArray();
@@ -538,7 +581,7 @@ public final class LobbyTcpServer {
             case 41001 -> { // NK_KV_FETCH_REQ
                 int kvKey = f.getInt(1, 0);
                 LinkedHashSet<Integer> ids = new LinkedHashSet<>();
-                if (kvKey == 1) ids.addAll(tables.allCgIds);
+                if (kvKey == 1 && save.isFullTest()) ids.addAll(tables.allCgIds);
                 ids.addAll(save.getKv(kvKey));
                 ProtoWire.Writer val = ProtoWire.writer();
                 for (int x : ids) val.writeMsg(1, ProtoWire.writer().writeInt(1, x));
@@ -761,7 +804,16 @@ public final class LobbyTcpServer {
             case 3107 -> sendPacket(out, 3108, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1001)).writeInt(3, f.getInt(2, 1)).writeInt(4, 0).writeInt(5, 20).toByteArray(), seqId); // NK_PLOT_FETCH
             case 3109 -> sendPacket(out, 3110, ProtoWire.writer().writeSint(1, 0).toByteArray(), seqId); // NK_PLOT_LOAD_SESSION
             case 3123 -> sendPacket(out, 3124, ProtoWire.resultOkSint(), seqId); // NK_TARGET_PLOT_FETCH_DATA
-            case 3133, 3137 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // TUTORIAL_COMPLETED / SKIP
+            case 3133 -> { // PLAYER_TUTORIAL_COMPLETED_REQ
+                int tid = f.getInt(1, 0);
+                if (tid > 0) save.addUniqueInt("tutorial_ids", tid);
+                sendPacket(out, 3134, ProtoWire.resultOkInt(), seqId);
+            }
+            case 3137 -> { // PLAYER_TUTORIAL_SKIP_REQ
+                save.put("tutorial_skip", 1L);
+                save.put("new_create", false);
+                sendPacket(out, 3138, ProtoWire.resultOkInt(), seqId);
+            }
             case 3151, 3153, 3155, 3157 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ARENA_INFO / REFRESH
             case 3401, 3405 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeInt(3, 0).writeInt(4, 0).writeInt(8, 1).toByteArray(), seqId); // RANK / WORLD_TOUR_RANK
             case 3403 -> sendPacket(out, 3404, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeInt(7, 1).toByteArray(), seqId); // DANCE_RANK

@@ -6,21 +6,22 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.Executors;
 
 /**
- * Embedded HTTP servers for Login/RemoteConfig/SDKConfig (:17810) and Notice (:17610).
+ * Embedded HTTP servers for Login/RemoteConfig/SDKConfig/Admin (:17810) and Notice (:17610).
  */
 public final class HttpServers {
     private HttpServers() {}
 
-    public static HttpServer startLoginServer(String bindHost, int loginPort, String advertiseHost, int noticePort, int lobbyPort) throws IOException {
+    public static HttpServer startLoginServer(String bindHost, int loginPort, String advertiseHost,
+                                              int noticePort, int lobbyPort, AccountManager accounts) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(bindHost, loginPort), 64);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        server.createContext("/", ex -> handleLogin(ex, advertiseHost, loginPort, noticePort, lobbyPort));
+        server.createContext("/", ex -> handleLogin(ex, advertiseHost, loginPort, noticePort, lobbyPort, accounts));
         server.start();
         return server;
     }
@@ -33,10 +34,52 @@ public final class HttpServers {
         return server;
     }
 
-    private static void handleLogin(HttpExchange ex, String advertiseHost, int loginPort, int noticePort, int lobbyPort) throws IOException {
+    private static void handleLogin(HttpExchange ex, String advertiseHost, int loginPort,
+                                    int noticePort, int lobbyPort, AccountManager accounts) throws IOException {
         byte[] reqBody = ex.getRequestBody().readAllBytes();
         String path = ex.getRequestURI().toString();
+        String rawPath = ex.getRequestURI().getPath();
         String pathL = path.toLowerCase();
+
+        if ("/admin".equals(rawPath) || "/admin/".equals(rawPath)) {
+            send(ex, "text/html; charset=utf-8", buildAdminHtml(accounts).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/admin/accounts".equals(rawPath)) {
+            send(ex, "application/json; charset=utf-8",
+                    JsonMini.stringify(accounts.listAccountsSnapshot(), true).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/admin/switch".equals(rawPath)) {
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            long id = parseLong(q.get("id"), accounts.getActiveAccountId());
+            String tpl = q.getOrDefault("template", "fresh_new");
+            accounts.switchAccount(id, tpl);
+            send(ex, "application/json; charset=utf-8",
+                    JsonMini.stringify(accounts.listAccountsSnapshot(), true).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/admin/create".equals(rawPath)) {
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            String tpl = q.getOrDefault("template", "fresh_new");
+            String label = q.getOrDefault("label", "");
+            boolean activate = !"0".equals(q.getOrDefault("activate", "1"));
+            long newId = accounts.createAccount(tpl, label, activate);
+            Map<String, Object> out = new LinkedHashMap<>(accounts.listAccountsSnapshot());
+            out.put("created_account_id", newId);
+            send(ex, "application/json; charset=utf-8",
+                    JsonMini.stringify(out, true).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if ("/admin/reset".equals(rawPath)) {
+            Map<String, String> q = parseQuery(ex.getRequestURI().getRawQuery());
+            long id = parseLong(q.get("id"), accounts.getActiveAccountId());
+            accounts.resetAccount(id);
+            send(ex, "application/json; charset=utf-8",
+                    JsonMini.stringify(accounts.listAccountsSnapshot(), true).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
         String preview = new String(reqBody, 0, Math.min(reqBody.length, 300), StandardCharsets.UTF_8);
         System.out.printf("[HTTP-LOGIN] %s %s body=%s%n", ex.getRequestMethod(), path, preview);
 
@@ -54,14 +97,101 @@ public final class HttpServers {
             return;
         }
 
+        LocalSave active = accounts.getActiveSave();
+        boolean isNewbie = !active.getBoolean("role_created", true);
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("RetCode", 0);
-        resp.put("AccountID", "100001");
+        resp.put("AccountID", String.valueOf(active.getAccountId()));
         resp.put("Token", "local_dev_token");
         resp.put("LobbyAddr", advertiseHost);
         resp.put("LobbyPort", lobbyPort);
-        resp.put("Newbie", 0);
+        resp.put("Newbie", isNewbie);
         send(ex, "application/json; charset=utf-8", JsonMini.stringify(resp, false).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Map<String, String> parseQuery(String raw) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (raw == null || raw.isBlank()) return map;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String k = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
+                String v = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                map.put(k, v);
+            }
+        }
+        return map;
+    }
+
+    private static long parseLong(String s, long def) {
+        if (s == null || s.isBlank()) return def;
+        try {
+            return Long.parseLong(s.trim());
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    private static String buildAdminHtml(AccountManager accounts) {
+        String snapJson = JsonMini.stringify(accounts.listAccountsSnapshot(), false);
+        return """
+                <!doctype html>
+                <html lang="zh-CN">
+                <head>
+                  <meta charset="utf-8">
+                  <title>猫灵相册离线账号切换面板</title>
+                  <style>
+                    body{font-family:system-ui,-apple-system,sans-serif;max-width:860px;margin:32px auto;padding:0 16px;background:#f7f8fa;color:#222}
+                    h1{font-size:20px;margin-bottom:8px}
+                    .bar{display:flex;gap:8px;margin:16px 0}
+                    button{padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}
+                    button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+                    button.danger{color:#b91c1c;border-color:#fca5a5}
+                    table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+                    th,td{padding:10px 12px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:14px}
+                    .badge{padding:2px 8px;border-radius:999px;font-size:12px;background:#e2e8f0}
+                    .badge.active{background:#dcfce7;color:#166534;font-weight:600}
+                  </style>
+                </head>
+                <body>
+                  <h1>猫灵相册离线服务端 · 账号与存档管理</h1>
+                  <div class="bar">
+                    <button class="primary" onclick="createAcc('fresh_new')">+ 新建纯净新号 (fresh_new)</button>
+                    <button onclick="createAcc('full_test')">+ 新建满图鉴号 (full_test)</button>
+                    <button onclick="refresh()">刷新</button>
+                  </div>
+                  <div id="tbl"></div>
+                  <script>
+                    let data = """ + snapJson + """
+                    ;
+                    function render(d){
+                      let html = '<table><tr><th>账号ID</th><th>标签</th><th>模板</th><th>昵称/等级</th><th>猫灵/功能</th><th>状态</th><th>操作</th></tr>';
+                      for(const a of d.accounts){
+                        html += `<tr>
+                          <td><b>${a.account_id}</b></td>
+                          <td>${a.label||''}</td>
+                          <td>${a.template}</td>
+                          <td>${a.player_name||'(未创角)'} / Lv.${a.level}</td>
+                          <td>${a.neko_count} 只 / ${a.func_count} 项</td>
+                          <td>${a.active?'<span class="badge active">当前激活</span>':'<span class="badge">备用</span>'}</td>
+                          <td>
+                            ${a.active?'':`<button class="primary" onclick="sw(${a.account_id})">切换</button>`}
+                            <button class="danger" onclick="rst(${a.account_id})">重置</button>
+                          </td>
+                        </tr>`;
+                      }
+                      html += '</table>';
+                      document.getElementById('tbl').innerHTML = html;
+                    }
+                    async function sw(id){ const r = await fetch('/admin/switch?id='+id); data = await r.json(); render(data); }
+                    async function rst(id){ if(!confirm('确认重置账号 '+id+'？')) return; const r = await fetch('/admin/reset?id='+id); data = await r.json(); render(data); }
+                    async function createAcc(tpl){ const r = await fetch('/admin/create?template='+tpl+'&activate=1'); data = await r.json(); render(data); }
+                    async function refresh(){ const r = await fetch('/admin/accounts'); data = await r.json(); render(data); }
+                    render(data);
+                  </script>
+                </body>
+                </html>
+                """;
     }
 
     private static void handleNotice(HttpExchange ex) throws IOException {

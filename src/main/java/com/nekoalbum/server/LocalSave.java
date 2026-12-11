@@ -6,44 +6,104 @@ import java.nio.file.*;
 import java.util.*;
 
 /**
- * Thread-safe local JSON persistence for offline player state.
- * Automatically migrates from legacy server/local_save.json if present on first run.
+ * Thread-safe local JSON persistence for offline player state (per-account).
+ * Supports "full_test" and "fresh_new" templates and automatic migration from legacy local_save.json.
  */
 public final class LocalSave {
     private final Path savePath;
     private final GameTables tables;
+    private final long accountId;
+    private final String template;
     private final Map<String, Object> data;
 
     public LocalSave(Path savePath, Path legacySavePath, GameTables tables) {
+        this(savePath, legacySavePath, tables, 100001L, "full_test");
+    }
+
+    public LocalSave(Path savePath, Path legacySavePath, GameTables tables, long accountId, String template) {
         this.savePath = savePath;
         this.tables = tables;
+        this.accountId = accountId;
+        this.template = "fresh_new".equalsIgnoreCase(template) ? "fresh_new" : "full_test";
         this.data = loadOrInit(legacySavePath);
+    }
+
+    public long getAccountId() {
+        return accountId;
+    }
+
+    public String getTemplate() {
+        return getString("template", template);
+    }
+
+    public boolean isFullTest() {
+        return "full_test".equalsIgnoreCase(getTemplate());
     }
 
     private Map<String, Object> defaultData() {
         Map<String, Object> d = new LinkedHashMap<>();
-        d.put("account_id", 100001L);
-        d.put("player_name", "LocalPlayer");
-        d.put("level", 30L);
-        d.put("master_nekomm", 1001001L);
-        d.put("plot_route", 1001L);
+        d.put("account_id", accountId);
+        d.put("template", template);
         d.put("lobby_id", 1L);
 
         Map<String, Object> assets = new LinkedHashMap<>();
-        assets.put("1", 999999L);   // AT_COIN
-        assets.put("2", 99999L);    // AT_DIAMOND
-        assets.put("4", 9999L);     // AT_STEP
-        assets.put("11", 999L);     // AT_CREDITS_GASHPON
-        assets.put("12", 999L);     // AT_CREDITS_BELL
-        assets.put("15", 999L);     // AT_GIFT
-        assets.put("16", 999L);     // AT_CRYSTAL
-        assets.put("19", 999L);     // AT_TICKET
-        assets.put("20", 999L);     // AT_FRIEND
-        assets.put("21", 999L);     // AT_ENERGY
-        assets.put("22", 999L);     // AT_SPIRIT
-        assets.put("23", 999L);     // AT_SOUL
+        if ("fresh_new".equalsIgnoreCase(template)) {
+            d.put("player_name", "");
+            d.put("icon_id", 1L);
+            d.put("role_created", false);
+            d.put("new_create", true);
+            d.put("level", 1L);
+            d.put("days", 1L);
+            d.put("master_nekomm", 0L);
+            d.put("plot_route", 0L);
+            d.put("tutorial_skip", 0L);
+            d.put("tutorial_ids", new ArrayList<>());
+            d.put("unlocked_nekos", new ArrayList<>());
+            d.put("unlocked_functions", new ArrayList<>());
+            d.put("unlocked_cgs", new ArrayList<>());
+            assets.put("1", 1000L);   // AT_COIN
+            assets.put("2", 100L);    // AT_DIAMOND
+            assets.put("4", 100L);    // AT_STEP
+            assets.put("11", 10L);    // AT_CREDITS_GASHPON
+            assets.put("12", 10L);    // AT_CREDITS_BELL
+            assets.put("15", 10L);    // AT_GIFT
+            assets.put("16", 0L);     // AT_CRYSTAL
+            assets.put("19", 5L);     // AT_TICKET
+            assets.put("20", 0L);     // AT_FRIEND
+            assets.put("21", 100L);   // AT_ENERGY
+            assets.put("22", 100L);   // AT_SPIRIT
+            assets.put("23", 0L);     // AT_SOUL
+        } else {
+            d.put("player_name", "LocalPlayer");
+            d.put("icon_id", 1L);
+            d.put("role_created", true);
+            d.put("new_create", false);
+            d.put("level", 30L);
+            d.put("days", 7L);
+            d.put("master_nekomm", 1001001L);
+            d.put("plot_route", 1001L);
+            d.put("tutorial_skip", 1L);
+            assets.put("1", 999999L);   // AT_COIN
+            assets.put("2", 99999L);    // AT_DIAMOND
+            assets.put("4", 9999L);     // AT_STEP
+            assets.put("11", 999L);     // AT_CREDITS_GASHPON
+            assets.put("12", 999L);     // AT_CREDITS_BELL
+            assets.put("15", 999L);     // AT_GIFT
+            assets.put("16", 999L);     // AT_CRYSTAL
+            assets.put("19", 999L);     // AT_TICKET
+            assets.put("20", 999L);     // AT_FRIEND
+            assets.put("21", 999L);     // AT_ENERGY
+            assets.put("22", 999L);     // AT_SPIRIT
+            assets.put("23", 999L);     // AT_SOUL
+        }
         d.put("assets", assets);
         return d;
+    }
+
+    public synchronized void resetToTemplate() {
+        data.clear();
+        data.putAll(defaultData());
+        save();
     }
 
     @SuppressWarnings("unchecked")
@@ -104,6 +164,28 @@ public final class LocalSave {
 
     public synchronized int getInt(String key, int def) {
         return (int) getLong(key, def);
+    }
+
+    public synchronized boolean getBoolean(String key, boolean def) {
+        Object v = data.get(key);
+        if (v instanceof Boolean b) return b;
+        if (v instanceof Number n) return n.intValue() != 0;
+        return def;
+    }
+
+    public synchronized List<Integer> getUnlockedNekoTypeIds() {
+        if (isFullTest()) return tables.allNekoTypeIds;
+        return getIntList("unlocked_nekos", List.of());
+    }
+
+    public synchronized List<Integer> getUnlockedFunctionIds() {
+        if (isFullTest()) return tables.allFunctionIds;
+        return getIntList("unlocked_functions", List.of());
+    }
+
+    public synchronized List<Integer> getUnlockedCgIds() {
+        if (isFullTest()) return tables.allCgIds;
+        return getIntList("unlocked_cgs", List.of());
     }
 
     public synchronized void put(String key, Object val) {

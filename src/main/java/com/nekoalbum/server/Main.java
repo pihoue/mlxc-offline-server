@@ -18,6 +18,8 @@ public final class Main {
         int lobbyPort = 18080;
         Path projectRoot = Path.of("..").toAbsolutePath().normalize();
         boolean selfTest = false;
+        Long cliAccountId = null;
+        String cliTemplate = "fresh_new";
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -27,6 +29,8 @@ public final class Main {
                 case "--notice-port" -> noticePort = Integer.parseInt(args[++i]);
                 case "--lobby-port" -> lobbyPort = Integer.parseInt(args[++i]);
                 case "--project-root" -> projectRoot = Path.of(args[++i]).toAbsolutePath().normalize();
+                case "--account" -> cliAccountId = Long.parseLong(args[++i]);
+                case "--template" -> cliTemplate = args[++i];
                 case "--self-test" -> selfTest = true;
                 default -> {}
             }
@@ -40,16 +44,20 @@ public final class Main {
 
         long t0 = System.currentTimeMillis();
         GameTables tables = new GameTables(projectRoot);
-        Path savePath = projectRoot.resolve("server-java").resolve("local_save.json");
-        Path legacySave = projectRoot.resolve("server").resolve("local_save.json");
-        LocalSave save = new LocalSave(savePath, legacySave, tables);
-        PayloadBuilders builders = new PayloadBuilders(tables, save);
+        AccountManager accounts = new AccountManager(projectRoot, tables);
+        if (cliAccountId != null) {
+            accounts.switchAccount(cliAccountId, cliTemplate);
+        }
+        LocalSave activeSave = accounts.getActiveSave();
+        PayloadBuilders builders = new PayloadBuilders(tables, accounts);
 
-        byte[] testLogin = builders.buildLobbyLoginRsp(100001L);
-        byte[] testSync = builders.buildPlayerDataSyncNekomms();
+        byte[] testLogin = builders.buildLobbyLoginRsp(activeSave.getAccountId(), activeSave);
+        byte[] testSync = builders.buildPlayerDataSyncNekomms(activeSave);
         long loadMs = System.currentTimeMillis() - t0;
-        System.out.printf("[INIT] Loaded tables in %d ms | nekos=%d cgs=%d fashions=%d music=%d funcs=%d pve=%d props=%d loginBytes=%d syncBytes=%d%n",
+        System.out.printf("[INIT] Loaded tables in %d ms | activeAccount=%d (%s) | nekos=%d cgs=%d fashions=%d music=%d funcs=%d pve=%d props=%d loginBytes=%d syncBytes=%d%n",
                 loadMs,
+                activeSave.getAccountId(),
+                activeSave.getTemplate(),
                 tables.allNekoTypeIds.size(),
                 tables.allCgIds.size(),
                 tables.allFashionIds.size(),
@@ -71,12 +79,13 @@ public final class Main {
             return;
         }
 
-        HttpServer loginSrv = HttpServers.startLoginServer(bindHost, loginPort, advertiseHost, noticePort, lobbyPort);
+        HttpServer loginSrv = HttpServers.startLoginServer(bindHost, loginPort, advertiseHost, noticePort, lobbyPort, accounts);
         HttpServer noticeSrv = HttpServers.startNoticeServer(bindHost, noticePort);
-        LobbyTcpServer lobbySrv = new LobbyTcpServer(bindHost, lobbyPort, tables, save, builders);
+        LobbyTcpServer lobbySrv = new LobbyTcpServer(bindHost, lobbyPort, tables, accounts, builders);
         lobbySrv.start();
 
         System.out.printf("[READY] Login/Config HTTP : http://%s:%d  (LobbyAddr -> %s:%d)%n", bindHost, loginPort, advertiseHost, lobbyPort);
+        System.out.printf("[READY] Account Admin     : http://127.0.0.1:%d/admin%n", loginPort);
         System.out.printf("[READY] Notice       HTTP : http://%s:%d/read_notice.py%n", bindHost, noticePort);
         System.out.printf("[READY] Lobby        TCP  : %s:%d%n", bindHost, lobbyPort);
         System.out.println("Press Ctrl+C to stop.");

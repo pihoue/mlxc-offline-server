@@ -8,11 +8,15 @@ import java.util.*;
  */
 public final class PayloadBuilders {
     private final GameTables tables;
-    private final LocalSave save;
+    private final AccountManager accounts;
 
-    public PayloadBuilders(GameTables tables, LocalSave save) {
+    public PayloadBuilders(GameTables tables, AccountManager accounts) {
         this.tables = tables;
-        this.save = save;
+        this.accounts = accounts;
+    }
+
+    private LocalSave activeSave() {
+        return accounts.getActiveSave();
     }
 
     public byte[] buildPingRsp(long pingId) {
@@ -25,9 +29,9 @@ public final class PayloadBuilders {
                 .toByteArray();
     }
 
-    public byte[] buildUnlockFunctionListRsp() {
+    public byte[] buildUnlockFunctionListRsp(LocalSave save) {
         ProtoWire.Writer w = ProtoWire.writer();
-        for (int fid : tables.allFunctionIds) {
+        for (int fid : save.getUnlockedFunctionIds()) {
             w.writeSint(1, fid);
         }
         return w.toByteArray();
@@ -65,6 +69,10 @@ public final class PayloadBuilders {
     }
 
     public byte[] buildFashionListRsp(int nkId, int sceneId, boolean onlyWearing) {
+        return buildFashionListRsp(activeSave(), nkId, sceneId, onlyWearing);
+    }
+
+    public byte[] buildFashionListRsp(LocalSave save, int nkId, int sceneId, boolean onlyWearing) {
         Set<Integer> wearing = new HashSet<>(save.getWearingFashions(nkId, sceneId));
         List<Integer> allFids = tables.nekoFashions.getOrDefault(nkId, List.of());
         ProtoWire.Writer w = ProtoWire.writer().writeSint(1, 0);
@@ -81,6 +89,10 @@ public final class PayloadBuilders {
     }
 
     public byte[] buildPlayerNekomm(int typeId) {
+        return buildPlayerNekomm(activeSave(), typeId);
+    }
+
+    public byte[] buildPlayerNekomm(LocalSave save, int typeId) {
         long uid = (long) typeId * 1000L + 1L;
         int star = save.getCounterMap("neko_star", String.valueOf(uid), 5);
         int equipFetter = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
@@ -123,37 +135,42 @@ public final class PayloadBuilders {
     }
 
     /**
-     * Builds cmd=1999 (NK_PLAYER_DATA_SYNC) pushing nekomms so FashionDataMgr.ownfashions1/2
-     * is populated via RefreshNekoFashion right after login.
+     * Builds cmd=1999 (NK_PLAYER_DATA_SYNC) pushing unlocked nekomms so FashionDataMgr.ownfashions1/2
+     * is populated via RefreshNekoFashion right after login or role creation.
      */
-    public byte[] buildPlayerDataSyncNekomms() {
+    public byte[] buildPlayerDataSyncNekomms(LocalSave save) {
         ProtoWire.Writer datas = ProtoWire.writer();
-        for (int typeId : tables.allNekoTypeIds) {
-            datas.writeBytes(5, buildPlayerNekomm(typeId));
+        for (int typeId : save.getUnlockedNekoTypeIds()) {
+            datas.writeBytes(5, buildPlayerNekomm(save, typeId));
         }
         return ProtoWire.writer().writeMsg(1, datas).toByteArray();
     }
 
-    public byte[] buildLobbyLoginRsp(long accountId) {
+    public byte[] buildPlayerInfo(long accountId, LocalSave save) {
         long now = System.currentTimeMillis() / 1000L;
         long zeroTime = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
 
-        String playerName = save.getString("player_name", "LocalPlayer");
-        int level = save.getInt("level", 30);
-        long masterUid = save.getLong("master_nekomm", 1001001L);
-        int plotRoute = save.getInt("plot_route", 1001);
+        String playerName = save.getString("player_name", save.isFullTest() ? "LocalPlayer" : "");
+        int level = save.getInt("level", save.isFullTest() ? 30 : 1);
+        int iconId = save.getInt("icon_id", 1);
+        long masterUid = save.getLong("master_nekomm", save.isFullTest() ? 1001001L : 0L);
+        int plotRoute = save.getInt("plot_route", save.isFullTest() ? 1001 : 0);
         int lobbyId = save.getInt("lobby_id", 1);
+        int days = save.getInt("days", save.isFullTest() ? 7 : 1);
+        int tutorialSkip = save.getInt("tutorial_skip", save.isFullTest() ? 1 : 0);
 
         ProtoWire.Writer nekommData = ProtoWire.writer();
-        for (int typeId : tables.allNekoTypeIds) {
-            nekommData.writeBytes(1, buildPlayerNekomm(typeId));
+        for (int typeId : save.getUnlockedNekoTypeIds()) {
+            nekommData.writeBytes(1, buildPlayerNekomm(save, typeId));
         }
         nekommData.writeInt(2, 0).writeInt(4, 1).writeInt(5, 0);
 
         ProtoWire.Writer backpack = ProtoWire.writer();
-        int idx = 1;
-        for (int pid : tables.starterPropIds) {
-            backpack.writeMsg(1, ProtoWire.writer().writeInt(1, idx++).writeInt(2, pid).writeInt(3, 99));
+        if (save.isFullTest()) {
+            int idx = 1;
+            for (int pid : tables.starterPropIds) {
+                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, idx++).writeInt(2, pid).writeInt(3, 99));
+            }
         }
 
         ProtoWire.Writer limitNums = ProtoWire.writer()
@@ -169,12 +186,18 @@ public final class PayloadBuilders {
                 .writeInt(10, 5);
 
         ProtoWire.Writer prayPower = ProtoWire.writer()
-                .writeInt(1, 999)
-                .writeInt(2, 999)
-                .writeInt(3, 99);
+                .writeInt(1, save.isFullTest() ? 999 : 100)
+                .writeInt(2, save.isFullTest() ? 999 : 100)
+                .writeInt(3, save.isFullTest() ? 99 : 1);
 
-        ProtoWire.Writer tutorialData = ProtoWire.writer().writeInt(1, 1);
+        ProtoWire.Writer tutorialData = ProtoWire.writer().writeInt(1, tutorialSkip);
+        for (int tid : save.getIntList("tutorial_ids", List.of())) {
+            tutorialData.writeInt(2, tid);
+        }
         ProtoWire.Writer plotComp = ProtoWire.writer().writeInt(2, 0);
+        for (int pid : save.getIntList("completed_plots", List.of())) {
+            plotComp.writeInt(1, pid);
+        }
         ProtoWire.Writer preparePlot = ProtoWire.writer().writeInt(1, 1001).writeInt(2, 0);
 
         ProtoWire.Writer subQuest = ProtoWire.writer()
@@ -190,14 +213,15 @@ public final class PayloadBuilders {
 
         ProtoWire.Writer cumulativeSignIn = ProtoWire.writer()
                 .writeBool(1, true)
-                .writeInt(2, 7);
-        for (int d = 1; d <= 7; d++) cumulativeSignIn.writeInt(3, d);
+                .writeInt(2, save.isFullTest() ? 7 : 1);
+        int signDays = save.isFullTest() ? 7 : 1;
+        for (int d = 1; d <= signDays; d++) cumulativeSignIn.writeInt(3, d);
 
         ProtoWire.Writer player = ProtoWire.writer()
                 .writeInt(1, accountId)
                 .writeString(2, playerName)
                 .writeInt(3, level)
-                .writeInt(4, 1)
+                .writeInt(4, iconId)
                 .writeInt(5, masterUid)
                 .writeInt(6, now - 86400L);
 
@@ -212,25 +236,39 @@ public final class PayloadBuilders {
                 .writeMsg(11, limitNums)
                 .writeBytes(12, new byte[0])
                 .writeMsg(14, plotComp)
-                .writeInt(21, 7)
+                .writeInt(21, days)
                 .writeMsg(22, prayPower)
                 .writeMsg(23, tutorialData)
-                .writeInt(25, 1)
+                .writeInt(25, tutorialSkip)
                 .writeInt(26, lobbyId)
                 .writeMsg(27, entrustQuests)
                 .writeMsg(30, preparePlot)
                 .writeInt(32, plotRoute)
                 .writeMsg(36, cumulativeSignIn);
 
-        for (int cgId : tables.allCgIds) {
+        for (int cgId : save.getUnlockedCgIds()) {
             player.writeMsg(46, ProtoWire.writer().writeInt(1, cgId).writeInt(2, 1));
         }
 
+        return player.toByteArray();
+    }
+
+    public byte[] buildLobbyLoginRsp(long accountId, LocalSave save) {
+        if (!save.getBoolean("role_created", true)) {
+            return ProtoWire.writer().writeInt(1, 7).toByteArray();
+        }
         return ProtoWire.writer()
                 .writeInt(1, 0)
-                .writeMsg(2, player)
+                .writeBytes(2, buildPlayerInfo(accountId, save))
                 .writeInt(3, 0)
-                .writeBool(4, false)
+                .writeBool(4, save.getBoolean("new_create", false))
+                .toByteArray();
+    }
+
+    public byte[] buildCreateCharacterRsp(long accountId, LocalSave save) {
+        return ProtoWire.writer()
+                .writeInt(1, 0)
+                .writeBytes(2, buildPlayerInfo(accountId, save))
                 .toByteArray();
     }
 }
