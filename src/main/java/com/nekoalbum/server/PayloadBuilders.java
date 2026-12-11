@@ -95,6 +95,7 @@ public final class PayloadBuilders {
     public byte[] buildPlayerNekomm(LocalSave save, int typeId) {
         long uid = (long) typeId * 1000L + 1L;
         int star = save.getCounterMap("neko_star", String.valueOf(uid), 5);
+        int favor = save.getCounterMap("neko_favor", String.valueOf(uid), 0);
         int equipFetter = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
         ProtoWire.Writer w = ProtoWire.writer()
                 .writeInt(1, uid)       // uid
@@ -102,6 +103,7 @@ public final class PayloadBuilders {
                 .writeSint(3, 0)        // state (NS_IDLE)
                 .writeInt(4, 0)         // end_time
                 .writeInt(5, star)      // star
+                .writeMsg(6, ProtoWire.writer().writeSint(1, 1).writeSint(2, favor)) // attrs[NAT_FAVOR]
                 .writeInt(7, 0);        // step_num
 
         for (int fid : save.getWearingFashions(typeId, 1)) {
@@ -297,6 +299,12 @@ public final class PayloadBuilders {
             player.writeMsg(7, ProtoWire.writer()
                     .writeInt(1, Integer.parseInt(e.getKey()))
                     .writeSint(2, e.getValue()));
+        }
+
+        for (int cid = 0; cid < 4; cid++) {
+            int st = save.getCounterMap("cattery_state", String.valueOf(cid), 0);
+            int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", String.valueOf(cid), 1010);
+            player.writeBytes(8, buildCattery(cid, st, tid, st == 0 ? 0 : now, st == 0 ? 0 : 5));
         }
 
         player.writeMsg(9, nekommData)

@@ -263,7 +263,7 @@ public final class LobbyTcpServer {
             case 3035 -> { // NK_NEKOMM_TOUCH_REQ
                 long uid = f.getLong(1, 1001001L);
                 if (uid <= 0) uid = 1001001L;
-                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), 10, 100);
+                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), 10, 0);
                 int appearId = tables.allActionAppearIds.get(0);
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0).writeInt(2, uid).writeInt(3, appearId).writeInt(4, 10)
@@ -280,8 +280,8 @@ public final class LobbyTcpServer {
                 sendPacket(out, 3234, rsp, seqId);
             }
             case 3281 -> { // NK_CLEAR_CATTERY_REQ
-                int catteryId = (int) f.getSint(1, 1);
-                if (catteryId <= 0) catteryId = 1;
+                int catteryId = (int) f.getSint(1, 0);
+                if (catteryId < 0) catteryId = 0;
                 save.setCounterMap("cattery_state", String.valueOf(catteryId), 0);
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0)
@@ -291,7 +291,7 @@ public final class LobbyTcpServer {
             }
             case 3283 -> { // NK_CATTERY_INFO_REQ
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                for (int cid = 1; cid <= 3; cid++) {
+                for (int cid = 0; cid < 4; cid++) {
                     int st = save.getCounterMap("cattery_state", String.valueOf(cid), 0);
                     int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", String.valueOf(cid), 1010);
                     rsp.writeBytes(2, builders.buildCattery(cid, st, tid, st == 0 ? 0 : now, st == 0 ? 0 : 5));
@@ -836,7 +836,7 @@ public final class LobbyTcpServer {
                     }
                     if (totalDeltaFavor == 0) totalDeltaFavor = 50;
                 }
-                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), totalDeltaFavor, 100);
+                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), totalDeltaFavor, 0);
                 ProtoWire.Writer rsp = ProtoWire.writer()
                         .writeInt(1, 0).writeInt(2, uid).writeInt(3, totalDeltaFavor);
                 for (byte[] up : updatedProps) {
