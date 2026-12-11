@@ -222,6 +222,7 @@ public final class LobbyTcpServer {
                         .toByteArray();
                 sendPacket(out, 3002, rsp, seqId);
                 System.out.printf("[TCP-LOBBY] SEND cmd=3002 (NK_CAT_HATCH_RSP) cattery=%d type=%d len=%d%n", catteryId, catTypeId, rsp.length);
+                sendPacket(out, 1999, builders.buildPlayerDataSyncNekomms(save), 0);
                 advanceEntrustByType(out, save, 47, 0, 1); // EQT_CATTERY_REWARD
             }
             case 3003 -> { // NK_CAT_FEED_REQ
@@ -336,22 +337,44 @@ public final class LobbyTcpServer {
             }
 
             // ---------- Travel Rewards, Route & Postcards ----------
-            case 3057 -> sendPacket(out, 3058, ProtoWire.resultOkSint(), seqId); // NK_GET_TRAVEL_REWARD_LIST_REQ
+            case 3057 -> { // NK_GET_TRAVEL_REWARD_LIST_REQ
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                if (hasUnfinishedEntrustType(save, 44)) { // EQT_TRAVEL_EMAIL
+                    long masterUid = save.getLong("master_nekomm", 1014001L);
+                    ProtoWire.Writer mail = ProtoWire.writer()
+                            .writeInt(1, masterUid)
+                            .writeInt(2, 10001L + save.getEntrustQuestId())
+                            .writeInt(3, now - 60)
+                            .writeInt(6, 0);
+                    rsp.writeMsg(2, mail);
+                }
+                sendPacket(out, 3058, rsp.toByteArray(), seqId);
+            }
             case 3059 -> { // NK_RECEIVE_TRAVEL_REWARD_REQ
                 long rid = f.getLong(1, 0);
+                long masterUid = save.getLong("master_nekomm", 1014001L);
+                save.addAssetDelta(1, 500);
                 byte[] rsp = ProtoWire.writer()
-                        .writeInt(1, rid).writeInt(2, 1001001L)
+                        .writeInt(1, rid).writeInt(2, masterUid)
                         .writeBytes(3, builders.buildRewardData(1, 1, 500))
                         .writeSint(4, 0).toByteArray();
                 sendPacket(out, 3060, rsp, seqId);
+                advanceEntrustByType(out, save, 44, 0, 1); // EQT_TRAVEL_EMAIL
             }
             case 3071 -> { // NK_GET_TRAVEL_REWARD_INFO_REQ
                 long rid = f.getLong(1, 0);
-                byte[] rsp = ProtoWire.writer().writeInt(1, rid).writeInt(2, 1001001L).writeSint(4, 0).toByteArray();
+                long masterUid = save.getLong("master_nekomm", 1014001L);
+                byte[] rsp = ProtoWire.writer().writeInt(1, rid).writeInt(2, masterUid).writeSint(4, 0).toByteArray();
                 sendPacket(out, 3072, rsp, seqId);
             }
-            case 3125 -> sendPacket(out, 3126, ProtoWire.resultOkInt(), seqId); // NK_RECEIVE_TRAVEL_REWARD_ALL_REQ
-            case 3127 -> sendPacket(out, 3128, ProtoWire.writer().writeInt(5, 0).toByteArray(), seqId); // NK_RECEIVE_TRAVEL_AND_STUDY_REWARD_ALL_REQ (result=5)
+            case 3125 -> { // NK_RECEIVE_TRAVEL_REWARD_ALL_REQ
+                sendPacket(out, 3126, ProtoWire.resultOkInt(), seqId);
+                advanceEntrustByType(out, save, 44, 0, 1); // EQT_TRAVEL_EMAIL
+            }
+            case 3127 -> { // NK_RECEIVE_TRAVEL_AND_STUDY_REWARD_ALL_REQ (result=5)
+                sendPacket(out, 3128, ProtoWire.writer().writeInt(5, 0).toByteArray(), seqId);
+                advanceEntrustByType(out, save, 44, 0, 1); // EQT_TRAVEL_EMAIL
+            }
             case 3931 -> { // NK_TRAVEL_ROUTE_DATA_REQ
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0).writeInt(3, now + 3600).writeInt(5, 0).writeInt(7, 0).writeInt(8, 0)
@@ -379,6 +402,7 @@ public final class LobbyTcpServer {
                 if (fid > 0 && !cur.contains(fid)) cur.add(fid);
                 save.setWearingFashions(nk, scene, cur);
                 sendPacket(out, 3184, builders.buildFashionListRsp(save, nk, scene, false), seqId);
+                advanceEntrustByType(out, save, 25, nk, 1); // EQT_NEKO_SUIT_UP
             }
             case 3185 -> { // NK_FASHION_TAKE_OFF_REQ
                 int nk = f.getInt(1, 1001), fid = f.getInt(2, 0), scene = f.getInt(3, 1);
@@ -419,15 +443,21 @@ public final class LobbyTcpServer {
             }
             case 3213 -> { // NK_SHOP_REQ
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                int totalBought = 0;
                 for (byte[] raw : f.getBytesList(1)) {
                     ProtoWire.DecodedFields itf = ProtoWire.decode(raw);
                     int iid = itf.getInt(1, 6001), inum = Math.max(1, itf.getInt(2, 1));
+                    totalBought += inum;
                     save.incrementCounterMap("shop_bought", String.valueOf(iid), inum, 0);
                     save.addAssetDelta(1, -10L * inum);
                     rsp.writeMsg(2, ProtoWire.writer().writeInt(1, iid).writeInt(2, 99));
                     rsp.writeBytes(3, builders.buildRewardData(1, 1, inum));
                 }
                 sendPacket(out, 3214, rsp.toByteArray(), seqId);
+                if (totalBought > 0) {
+                    advanceEntrustByType(out, save, 4, 0, totalBought);  // EQT_STORE_BUY
+                    advanceEntrustByType(out, save, 13, 0, totalBought); // EQT_SACRIFICE_SHOP
+                }
             }
             case 3811 -> { // NK_GASHAPON_MACHINES_REQ
                 int gid = f.getInt(1, 1);
@@ -443,6 +473,7 @@ public final class LobbyTcpServer {
                 }
                 rsp.writeInt(3, gid).writeInt(4, total).writeInt(5, 0);
                 sendPacket(out, 3812, rsp.toByteArray(), seqId);
+                advanceEntrustByType(out, save, 5, 0, times); // EQT_GASHAPON
             }
             case 3815 -> { // NK_GET_SPECIAL_SHOP_REQ
                 int shopType = f.getInt(1, 0);
@@ -458,6 +489,7 @@ public final class LobbyTcpServer {
                         .writeInt(1, 0).writeMsg(2, good).writeBytes(3, builders.buildRewardData(1, 1, inum))
                         .toByteArray();
                 sendPacket(out, 3818, rsp, seqId);
+                advanceEntrustByType(out, save, 4, 0, inum); // EQT_STORE_BUY
             }
 
             // ---------- Dance Music, Action Groups, PVE & Arena ----------
@@ -501,6 +533,7 @@ public final class LobbyTcpServer {
                     }
                 }
                 sendPacket(out, 3354, rsp.toByteArray(), seqId);
+                advanceEntrustByType(out, save, 3, targetId, 1); // EQT_PVE_LEVEL
             }
             case 3355 -> sendPacket(out, 3356, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 1000)).toByteArray(), seqId);
             case 3357 -> sendPacket(out, 3358, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
@@ -693,6 +726,7 @@ public final class LobbyTcpServer {
                 List<Integer> fids = f.getIntList(2);
                 if (!fids.isEmpty()) save.setWearingFashions(nkId, 1, fids);
                 sendPacket(out, 4216, ProtoWire.resultOkInt(), seqId);
+                advanceEntrustByType(out, save, 25, nkId, 1); // EQT_NEKO_SUIT_UP
             }
             case 4217 -> sendPacket(out, 4218, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // QUEST_GROUP_REWARD
             case 4219 -> sendPacket(out, 4220, ProtoWire.writer().writeInt(2, 0).toByteArray(), seqId); // SHOP_EVENT_OPTION_RSP (result=2, fixes Liuli Grocery Shop!)
@@ -703,8 +737,14 @@ public final class LobbyTcpServer {
                         .writeInt(2, 0).writeInt(3, 1).writeInt(4, optId).toByteArray();
                 sendPacket(out, 4222, rsp, seqId);
             }
-            case 4223 -> sendPacket(out, 4224, ProtoWire.resultOkInt(), seqId); // VISIT_TRAVEL_PANEL
-            case 4225 -> sendPacket(out, 4226, ProtoWire.resultOkInt(), seqId); // VISIT_TRAVEL_REPO
+            case 4223 -> { // VISIT_TRAVEL_PANEL
+                sendPacket(out, 4224, ProtoWire.resultOkInt(), seqId);
+                advanceEntrustByType(out, save, 45, 0, 1); // EQT_TRAVEL_PANEL
+            }
+            case 4225 -> { // VISIT_TRAVEL_REPO
+                sendPacket(out, 4226, ProtoWire.resultOkInt(), seqId);
+                advanceEntrustByType(out, save, 46, 0, 1); // EQT_TRAVEL_REPO
+            }
             case 4229 -> sendPacket(out, 4230, ProtoWire.resultOkInt(), seqId); // RECYCLE_CAT
             case 3021 -> sendPacket(out, 3022, ProtoWire.writer().writeInt(3, 0).toByteArray(), seqId); // NK_SUBSCRIBE_RSP (result=3)
             case 4401 -> sendPacket(out, 4402, ProtoWire.resultOkInt(), seqId); // NK_QUICK_UNSUBSCRIBE
@@ -807,6 +847,9 @@ public final class LobbyTcpServer {
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
                 System.out.printf("[TCP-LOBBY] SEND cmd=%d (FAVOR_GIFT_RSP) uid=%d delta=%d finalFavor=%d propsUpdated=%d%n",
                         cmdId + 1, uid, totalDeltaFavor, favor, updatedProps.size());
+                int giftTypeId = (int) (uid > 10000 ? uid / 1000 : uid);
+                advanceEntrustByType(out, save, 19, giftTypeId, 1); // EQT_ADD_MOOD_VALUE
+                advanceEntrustByType(out, save, 9, giftTypeId, 1);  // EQT_NEKO_FAVOR
             }
             case 3191 -> sendPacket(out, 3192, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getLong(1, 100001L)).writeInt(3, f.getLong(2, 0)).toByteArray(), seqId); // NK_CLICK_BUBBLE
             case 3195 -> sendPacket(out, 3196, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1001)).writeInt(3, f.getInt(2, 0)).writeInt(4, 5).writeInt(5, 0).toByteArray(), seqId); // NK_FASHION_UPGRADE
@@ -883,7 +926,11 @@ public final class LobbyTcpServer {
             case 3569, 3571 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
             case 3575 -> sendPacket(out, 3576, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).toByteArray(), seqId); // NK_TRAVEL_ALBUM_UNLOCK
             case 3933 -> sendPacket(out, 3934, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(3, f.getInt(2, 1)).writeBytes(4, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
-            case 3935, 3937 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkSint(), seqId);
+            case 3935 -> { // NK_GET_TRAVEL_ROUTE_GIFT_REQ
+                sendPacket(out, 3936, ProtoWire.resultOkSint(), seqId);
+                advanceEntrustByType(out, save, 49, 0, 1); // EQT_TRAVEL_ROUTE_GIFT
+            }
+            case 3937 -> sendPacket(out, 3938, ProtoWire.resultOkSint(), seqId);
 
             // ---------- Alchemy Extended (4293..4300) & Random Plot (30201, 3111..3116) ----------
             case 4293, 4295 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // MATERIAL_PRODUCE / RECIPE_ALCHEMY
@@ -938,6 +985,7 @@ public final class LobbyTcpServer {
             case 3221 -> { // NK_WORSHIP_PRODUCT_SELL_REQ
                 save.addAssetDelta(1, 500);
                 sendPacket(out, 3222, ProtoWire.writer().writeInt(1, 0).writeInt(2, 500).toByteArray(), seqId);
+                advanceEntrustByType(out, save, 12, 0, 1); // EQT_SACRIFICE_COIN
             }
             case 4021, 4023 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeBytes(3, builders.buildRewardData(1, 1, 200)).toByteArray(), seqId); // COLOR_EGG_REWARD
             case 4101 -> sendPacket(out, 4102, ProtoWire.resultOkSint(), seqId); // NK_YARD_LOGS
@@ -971,6 +1019,20 @@ public final class LobbyTcpServer {
             int cur = save.getPropCount(rp, defaultPropCount);
             save.setCounterMap("backpack", String.valueOf(rp), cur + rc);
         }
+    }
+
+    private boolean hasUnfinishedEntrustType(LocalSave save, int eqType) {
+        int qid = save.getEntrustQuestId();
+        GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+        if (qid <= 0 || cfg == null) return false;
+        for (int subId : cfg.subTaskIds()) {
+            GameTables.SubEntrustQuestCfg sc = tables.subEntrustQuests.get(subId);
+            if (sc != null && sc.type() == eqType) {
+                int target = sc.param2() > 0 ? sc.param2() : 1;
+                if (save.getEntrustSubProgress(subId) < target) return true;
+            }
+        }
+        return false;
     }
 
     private void advanceEntrustByType(OutputStream out, LocalSave save, int eqType, int param1, int delta) throws IOException {
