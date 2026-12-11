@@ -1,0 +1,572 @@
+package com.nekoalbum.server;
+
+import java.io.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.*;
+import java.util.concurrent.*;
+
+/**
+ * High-concurrency Virtual-Thread TCP Lobby Server (:18080).
+ * Frame header (12 bytes Big-Endian): uint16 bodyLen | uint16 cmdId | uint32 seqId | uint32 timestamp.
+ */
+public final class LobbyTcpServer {
+    private final String bindHost;
+    private final int port;
+    private final GameTables tables;
+    private final LocalSave save;
+    private final PayloadBuilders builders;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private volatile ServerSocket serverSocket;
+    private volatile boolean running = false;
+
+    public LobbyTcpServer(String bindHost, int port, GameTables tables, LocalSave save, PayloadBuilders builders) {
+        this.bindHost = bindHost;
+        this.port = port;
+        this.tables = tables;
+        this.save = save;
+        this.builders = builders;
+    }
+
+    public void start() throws IOException {
+        serverSocket = new ServerSocket();
+        serverSocket.setReuseAddress(true);
+        serverSocket.bind(new InetSocketAddress(bindHost, port), 128);
+        running = true;
+        Thread.ofVirtual().name("tcp-lobby-acceptor").start(() -> {
+            while (running) {
+                try {
+                    Socket sock = serverSocket.accept();
+                    sock.setTcpNoDelay(true);
+                    executor.submit(() -> handleClient(sock));
+                } catch (IOException e) {
+                    if (running) System.err.println("[TCP-LOBBY] Accept error: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void stop() {
+        running = false;
+        try {
+            if (serverSocket != null) serverSocket.close();
+        } catch (IOException ignored) {}
+        executor.shutdownNow();
+    }
+
+    private void handleClient(Socket sock) {
+        SocketAddress peer = sock.getRemoteSocketAddress();
+        System.out.println("[TCP-LOBBY] Connected: " + peer);
+        try (sock;
+             DataInputStream in = new DataInputStream(new BufferedInputStream(sock.getInputStream()));
+             OutputStream out = new BufferedOutputStream(sock.getOutputStream())) {
+
+            byte[] hdr = new byte[12];
+            while (true) {
+                try {
+                    in.readFully(hdr);
+                } catch (EOFException eof) {
+                    break;
+                }
+                ByteBuffer bb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN);
+                int bodyLen = bb.getShort() & 0xFFFF;
+                int cmdId = bb.getShort() & 0xFFFF;
+                int seqId = bb.getInt();
+                int ts = bb.getInt();
+
+                byte[] body = new byte[bodyLen];
+                if (bodyLen > 0) {
+                    in.readFully(body);
+                }
+                String cmdName = tables.idToName.getOrDefault(cmdId, "UNKNOWN_" + cmdId);
+                System.out.printf("[TCP-LOBBY] RECV cmd=%d (%s) len=%d seq=%d ts=%d%n", cmdId, cmdName, bodyLen, seqId, ts);
+
+                dispatch(out, cmdId, cmdName, body, seqId);
+            }
+        } catch (Exception e) {
+            System.out.println("[TCP-LOBBY] Error (" + peer + "): " + e.getMessage());
+        } finally {
+            System.out.println("[TCP-LOBBY] Disconnected: " + peer);
+        }
+    }
+
+    private static void sendPacket(OutputStream out, int cmdId, byte[] body, int seqId) throws IOException {
+        byte[] payload = (body == null || body.length == 0) ? new byte[]{0x08, 0x00} : body;
+        ByteBuffer hdr = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN);
+        hdr.putShort((short) payload.length);
+        hdr.putShort((short) cmdId);
+        hdr.putInt(seqId);
+        hdr.putInt((int) (System.currentTimeMillis() / 1000L));
+        out.write(hdr.array());
+        out.write(payload);
+        out.flush();
+    }
+
+    private void dispatch(OutputStream out, int cmdId, String cmdName, byte[] body, int seqId) throws IOException {
+        ProtoWire.DecodedFields f = ProtoWire.decode(body);
+        long now = System.currentTimeMillis() / 1000L;
+
+        switch (cmdId) {
+            case 1051 -> { // PING_REQ
+                long pingId = f.getLong(1, 0);
+                byte[] rsp = builders.buildPingRsp(pingId);
+                sendPacket(out, 1052, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=1052 (PING_RSP) ping_id=%d len=%d%n", pingId, rsp.length);
+            }
+            case 20001 -> { // LOBBY_LOGIN_REQ
+                String accStr = f.getString(1, "100001");
+                long accNum = 100001L;
+                try { accNum = Long.parseLong(accStr); } catch (NumberFormatException ignored) {}
+                byte[] rsp = builders.buildLobbyLoginRsp(accNum);
+                sendPacket(out, 20002, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d len=%d%n", accNum, rsp.length);
+
+                byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
+                sendPacket(out, 50008, unlockRsp, 0);
+                sendPacket(out, 50106, unlockRsp, 0);
+                System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d%n",
+                        tables.allFunctionIds.size(), unlockRsp.length);
+            }
+            case 50007, 50105 -> { // (NEW_)NK_GET_UNLOCK_FUNCTION_LIST_REQ
+                byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
+                int rspId = (cmdId == 50007) ? 50008 : 50106;
+                sendPacket(out, rspId, unlockRsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=%d (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d%n",
+                        rspId, tables.allFunctionIds.size(), unlockRsp.length);
+            }
+            case 20003 -> { // LOBBY_CREATE_PLAYER_REQ
+                byte[] rsp = ProtoWire.resultOkInt();
+                sendPacket(out, 20004, rsp, seqId);
+            }
+            case 50003 -> { // NK_RED_DOT_REQ (field 1 is repeated message red_dot_info -> wire type 2 empty msg)
+                sendPacket(out, 50004, new byte[]{0x0A, 0x00}, seqId);
+            }
+            case 50101 -> sendPacket(out, 50102, ProtoWire.resultOkInt(), seqId); // NK_CODE_REPAIR_REQ
+
+            // ---------- Catgirl Room, Touch, Travel, Hatch & Cattery ----------
+            case 3001 -> { // NK_CAT_HATCH_REQ
+                int typeId = tables.allNekoTypeIds.get(ThreadLocalRandom.current().nextInt(tables.allNekoTypeIds.size()));
+                byte[] rsp = ProtoWire.writer()
+                        .writeBytes(1, builders.buildPlayerNekomm(typeId))
+                        .writeBytes(3, builders.buildRewardData(1, 1, 500))
+                        .writeInt(4, typeId)
+                        .toByteArray();
+                sendPacket(out, 3002, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=3002 (NK_CAT_HATCH_RSP) type=%d len=%d%n", typeId, rsp.length);
+            }
+            case 3005 -> { // NK_NEKOMM_TRAVEL_REQ
+                long uid = f.getLong(1, 1001001L);
+                long endT = now + 60;
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, uid).writeSint(2, 1).writeInt(3, endT).writeInt(4, endT).writeInt(5, endT)
+                        .toByteArray();
+                sendPacket(out, 3006, rsp, seqId);
+            }
+            case 3015 -> { // NK_NEKOMM_TRAVEL_CANCEL_REQ
+                long uid = f.getLong(1, 1001001L);
+                byte[] rsp = ProtoWire.writer().writeInt(1, uid).writeSint(2, 0).toByteArray();
+                sendPacket(out, 3016, rsp, seqId);
+            }
+            case 3007 -> { // NK_NEKOMM_SWITCH_REQ
+                long uid = f.getLong(1, 1001001L);
+                if (uid <= 0) uid = 1001001L;
+                int typeId = (int) (uid > 10000 ? uid / 1000 : uid);
+                save.put("master_nekomm", uid);
+                byte[] rsp = ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildPlayerNekomm(typeId)).toByteArray();
+                sendPacket(out, 3008, rsp, seqId);
+            }
+            case 3035 -> { // NK_NEKOMM_TOUCH_REQ
+                long uid = f.getLong(1, 1001001L);
+                if (uid <= 0) uid = 1001001L;
+                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), 10, 100);
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeInt(2, uid).writeInt(3, 1).writeInt(4, 10)
+                        .writeInt(5, 99).writeInt(7, 99).writeInt(8, favor)
+                        .toByteArray();
+                sendPacket(out, 3036, rsp, seqId);
+            }
+            case 3233 -> { // NK_ASK_REFRESH_NEKO_HP_REQ
+                long uid = f.getLong(1, 1001001L);
+                byte[] rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, uid).writeInt(3, 3600).writeInt(4, 0).toByteArray();
+                sendPacket(out, 3234, rsp, seqId);
+            }
+            case 3281 -> sendPacket(out, 3282, ProtoWire.resultOkInt(), seqId); // NK_CLEAR_CATTERY_REQ
+            case 3283 -> sendPacket(out, 3284, ProtoWire.resultOkInt(), seqId); // NK_CATTERY_INFO_REQ
+            case 3707 -> sendPacket(out, 3708, ProtoWire.resultOkInt(), seqId); // NK_ASK_SYN_CATTERY_DATA_REQ
+            case 4001 -> { // USE_CAT_REQ
+                int cid = f.getInt(1, 1);
+                save.put("use_cat_id", (long) cid);
+                sendPacket(out, 4002, ProtoWire.resultOkSint(), seqId);
+            }
+            case 4227 -> { // VISIT_NEKO_ROOM_REQ
+                int nid = f.getInt(1, 1001);
+                if (nid > 0) save.put("master_nekomm", (long) nid * 1000L + 1L);
+                sendPacket(out, 4228, ProtoWire.resultOkInt(), seqId);
+            }
+
+            // ---------- Travel Rewards, Route & Postcards ----------
+            case 3057 -> sendPacket(out, 3058, ProtoWire.resultOkSint(), seqId); // NK_GET_TRAVEL_REWARD_LIST_REQ
+            case 3059 -> { // NK_RECEIVE_TRAVEL_REWARD_REQ
+                long rid = f.getLong(1, 0);
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, rid).writeInt(2, 1001001L)
+                        .writeBytes(3, builders.buildRewardData(1, 1, 500))
+                        .writeSint(4, 0).toByteArray();
+                sendPacket(out, 3060, rsp, seqId);
+            }
+            case 3071 -> { // NK_GET_TRAVEL_REWARD_INFO_REQ
+                long rid = f.getLong(1, 0);
+                byte[] rsp = ProtoWire.writer().writeInt(1, rid).writeInt(2, 1001001L).writeSint(4, 0).toByteArray();
+                sendPacket(out, 3072, rsp, seqId);
+            }
+            case 3125 -> sendPacket(out, 3126, ProtoWire.resultOkInt(), seqId); // NK_RECEIVE_TRAVEL_REWARD_ALL_REQ
+            case 3127 -> sendPacket(out, 3128, ProtoWire.resultOkInt(), seqId); // NK_RECEIVE_TRAVEL_AND_STUDY_REWARD_ALL_REQ
+            case 3931 -> { // NK_TRAVEL_ROUTE_DATA_REQ
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeInt(3, now + 3600).writeInt(5, 0).writeInt(7, 0).writeInt(8, 0)
+                        .toByteArray();
+                sendPacket(out, 3932, rsp, seqId);
+            }
+            case 4261 -> sendPacket(out, 4262, ProtoWire.resultOkInt(), seqId); // GET_CUSTOM_POSTCARD_REQ
+            case 4263 -> { // CUSTOM_POSTCARD_REQ
+                save.addCustomPostcard(f.getInt(1, 1001), f.getString(2, ""));
+                sendPacket(out, 4264, ProtoWire.resultOkInt(), seqId);
+            }
+            case 4285 -> { // NK_GET_VISIT_POSTCARD_REQ
+                int nid = f.getInt(1, 1001);
+                sendPacket(out, 4286, ProtoWire.writer().writeInt(1, 0).writeInt(2, nid).toByteArray(), seqId);
+            }
+
+            // ---------- Fashion & Dress-Up ----------
+            case 3181 -> { // NK_QUERY_FASHION_REQ
+                int scene = f.getInt(1, 1), nk = f.getInt(2, 1001);
+                sendPacket(out, 3182, builders.buildFashionListRsp(nk, scene, false), seqId);
+            }
+            case 3183 -> { // NK_FASHION_WEAR_REQ
+                int nk = f.getInt(1, 1001), fid = f.getInt(2, 0), scene = f.getInt(3, 1);
+                List<Integer> cur = new ArrayList<>(save.getWearingFashions(nk, scene));
+                if (fid > 0 && !cur.contains(fid)) cur.add(fid);
+                save.setWearingFashions(nk, scene, cur);
+                sendPacket(out, 3184, builders.buildFashionListRsp(nk, scene, false), seqId);
+            }
+            case 3185 -> { // NK_FASHION_TAKE_OFF_REQ
+                int nk = f.getInt(1, 1001), fid = f.getInt(2, 0), scene = f.getInt(3, 1);
+                List<Integer> cur = new ArrayList<>(save.getWearingFashions(nk, scene));
+                cur.removeIf(x -> x == fid);
+                save.setWearingFashions(nk, scene, cur);
+                sendPacket(out, 3186, builders.buildFashionListRsp(nk, scene, false), seqId);
+            }
+            case 3187 -> { // NK_QUERY_WEARING_FASHION_REQ
+                int scene = f.getInt(1, 1), nk = f.getInt(2, 1001);
+                sendPacket(out, 3188, builders.buildFashionListRsp(nk, scene, true), seqId);
+            }
+            case 3189 -> { // NK_FASHION_TAKE_OFF_ALL_REQ
+                int nk = f.getInt(1, 1001), scene = f.getInt(2, 1);
+                save.setWearingFashions(nk, scene, List.of());
+                sendPacket(out, 3190, builders.buildFashionListRsp(nk, scene, false), seqId);
+            }
+            case 3239 -> { // NK_FASHION_SUGGEST_WEAR_REQ
+                int nk = f.getInt(1, 1001), scene = f.getInt(3, 1);
+                save.setWearingFashions(nk, scene, f.getIntList(2));
+                sendPacket(out, 3240, builders.buildFashionListRsp(nk, scene, false), seqId);
+            }
+
+            // ---------- Items, Gashapon & Shops ----------
+            case 3193 -> sendPacket(out, 3194, ProtoWire.resultOkInt(), seqId); // NK_ITEM_USE_REQ
+            case 3211 -> { // NK_GET_SHOP_REQ
+                int shopType = f.getInt(1, 1);
+                List<Integer> items = tables.shopItemsByType.getOrDefault(shopType, List.of(6001, 6002, 6003, 6004));
+                ProtoWire.Writer shop = ProtoWire.writer();
+                for (int i = 0; i < Math.min(60, items.size()); i++) {
+                    shop.writeMsg(1, ProtoWire.writer().writeInt(1, items.get(i)).writeInt(2, 99));
+                }
+                shop.writeInt(2, shopType).writeInt(3, 86400);
+                sendPacket(out, 3212, ProtoWire.writer().writeInt(1, 0).writeMsg(2, shop).toByteArray(), seqId);
+            }
+            case 3213 -> { // NK_SHOP_REQ
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (byte[] raw : f.getBytesList(1)) {
+                    ProtoWire.DecodedFields itf = ProtoWire.decode(raw);
+                    int iid = itf.getInt(1, 6001), inum = Math.max(1, itf.getInt(2, 1));
+                    rsp.writeMsg(2, ProtoWire.writer().writeInt(1, iid).writeInt(2, 99));
+                    rsp.writeBytes(3, builders.buildRewardData(1, 1, inum));
+                }
+                sendPacket(out, 3214, rsp.toByteArray(), seqId);
+            }
+            case 3811 -> { // NK_GASHAPON_MACHINES_REQ
+                int gid = f.getInt(1, 1);
+                int times = f.getInt(3, 1);
+                if (times != 1 && times != 10) times = times > 1 ? 10 : 1;
+                int total = save.incrementCounterMap("gashapon_pulls", String.valueOf(gid), times, 0);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                List<Integer> pool = tables.allFashionIds.isEmpty() ? List.of(139900000) : tables.allFashionIds;
+                for (int i = 1; i <= times; i++) {
+                    int fid = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+                    byte[] rdata = builders.buildRewardData(18, fid, 1);
+                    rsp.writeMsg(2, ProtoWire.writer().writeInt(1, i).writeInt(2, 0).writeBytes(3, rdata));
+                }
+                rsp.writeInt(3, gid).writeInt(4, total).writeInt(5, 0);
+                sendPacket(out, 3812, rsp.toByteArray(), seqId);
+            }
+            case 3815 -> { // NK_GET_SPECIAL_SHOP_REQ
+                int shopType = f.getInt(1, 0);
+                int itemId = 6001 + Math.floorMod(shopType, 4);
+                ProtoWire.Writer good = ProtoWire.writer().writeInt(1, itemId).writeInt(2, 99).writeInt(3, 86400);
+                ProtoWire.Writer shop = ProtoWire.writer().writeInt(1, shopType).writeMsg(2, good);
+                sendPacket(out, 3816, ProtoWire.writer().writeInt(1, 0).writeMsg(2, shop).toByteArray(), seqId);
+            }
+            case 3817 -> { // NK_SPECIAL_SHOP_REQ
+                int iid = f.getInt(1, 6001), inum = Math.max(1, f.getInt(2, 1));
+                ProtoWire.Writer good = ProtoWire.writer().writeInt(1, iid).writeInt(2, 99).writeInt(3, 86400);
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeMsg(2, good).writeBytes(3, builders.buildRewardData(1, 1, inum))
+                        .toByteArray();
+                sendPacket(out, 3818, rsp, seqId);
+            }
+
+            // ---------- Dance Music, Action Groups, PVE & Arena ----------
+            case 3701 -> { // NK_GET_UNLOCK_MUSIC_ID_REQ
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int mid : tables.allMusicIds) {
+                    rsp.writeMsg(2, ProtoWire.writer().writeInt(1, mid).writeInt(2, 5).writeInt(3, 999).writeInt(4, 100).writeInt(5, 0));
+                }
+                sendPacket(out, 3702, rsp.toByteArray(), seqId);
+            }
+            case 3169 -> { // NK_ASK_SAVE_ACTION_GROUP_REQ
+                save.putActionGroup(f.getInt(1, 1), f.getIntList(2));
+                sendPacket(out, 3170, ProtoWire.resultOkInt(), seqId);
+            }
+            case 3351 -> { // NK_ASK_PVE_INFO_REQ
+                List<Integer> passed = save.getIntList("pve_passed_ids", List.of());
+                int passingId = save.getInt("pve_passing_id", tables.allPveLevelIds.get(0));
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int pid : passed) rsp.writeInt(2, pid);
+                rsp.writeInt(3, passingId).writeInt(4, 0);
+                sendPacket(out, 3352, rsp.toByteArray(), seqId);
+            }
+            case 3353 -> { // NK_ASK_PVE_BEGIN_DANCE_PERFORMANCE_REQ
+                List<Integer> nekos = f.getIntList(2);
+                if (nekos.isEmpty()) nekos = List.of(1001);
+                int targetId = f.getInt(3, tables.allPveLevelIds.get(0));
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int nid : nekos) rsp.writeBytes(2, builders.buildSingleNekoActions(nid));
+                rsp.writeInt(3, 1)
+                        .writeInt(4, 1).writeInt(4, 2).writeInt(4, 3)
+                        .writeBytes(5, builders.buildRewardData(1, 1, 1000));
+                for (byte[] fr : f.getBytesList(4)) rsp.writeBytes(6, fr);
+                rsp.writeInt(8, 30000L * nekos.size());
+                for (int aid : f.getIntList(6)) rsp.writeInt(10, aid);
+
+                if (targetId > 0) {
+                    save.addUniqueInt("pve_passed_ids", targetId);
+                    int idx = tables.allPveLevelIds.indexOf(targetId);
+                    if (idx >= 0 && idx + 1 < tables.allPveLevelIds.size()) {
+                        save.put("pve_passing_id", (long) tables.allPveLevelIds.get(idx + 1));
+                    }
+                }
+                sendPacket(out, 3354, rsp.toByteArray(), seqId);
+            }
+            case 3355 -> sendPacket(out, 3356, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 1000)).toByteArray(), seqId);
+            case 3357 -> sendPacket(out, 3358, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
+            case 3359 -> { // NK_SWEEP_PVE_LEVEL_REQ
+                int level = f.getInt(1, tables.allPveLevelIds.get(0));
+                int times = Math.max(1, Math.min(20, f.getInt(2, 1)));
+                List<Integer> nekos = f.getIntList(3);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, level).writeInt(3, times);
+                for (int nid : nekos) rsp.writeInt(4, nid);
+                for (int i = 0; i < times; i++) {
+                    rsp.writeMsg(5, ProtoWire.writer().writeBytes(1, builders.buildRewardData(1, 1, 500)));
+                }
+                sendPacket(out, 3360, rsp.toByteArray(), seqId);
+            }
+            case 3451 -> { // NK_ASK_ARENA_DANCE_INFO_REQ
+                List<Integer> arenaNekos = save.getIntList("arena_neko_ids", List.of(1001));
+                int musicId = tables.allMusicIds.isEmpty() ? 1001 : tables.allMusicIds.get(0);
+                ProtoWire.Writer prep = ProtoWire.writer().writeInt(1, 1).writeInt(2, musicId);
+                for (int nid : arenaNekos) prep.writeMsg(3, ProtoWire.writer().writeInt(1, nid));
+                sendPacket(out, 3452, ProtoWire.writer().writeInt(1, 0).writeInt(2, 2).writeMsg(4, prep).toByteArray(), seqId);
+            }
+            case 3453 -> { // NK_ASK_CHANGE_DANCE_NEKO_REQ
+                int nid = f.getInt(1, 1001), idx = f.getInt(2, -1);
+                List<Integer> arenaNekos = new ArrayList<>(save.getIntList("arena_neko_ids", List.of(1001)));
+                if (idx >= 0 && idx < arenaNekos.size()) arenaNekos.set(idx, nid);
+                else if (!arenaNekos.contains(nid) && arenaNekos.size() < 5) arenaNekos.add(nid);
+                List<Long> saveList = new ArrayList<>();
+                for (int x : arenaNekos) saveList.add((long) x);
+                save.put("arena_neko_ids", saveList);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int x : arenaNekos) rsp.writeMsg(2, ProtoWire.writer().writeInt(1, x));
+                sendPacket(out, 3454, rsp.toByteArray(), seqId);
+            }
+            case 3461 -> { // NK_ASK_BEGIN_ARENA_DANCE_REQ
+                List<Integer> nekos = f.getIntList(2);
+                if (nekos.isEmpty()) nekos = List.of(1001);
+                int musicId = tables.allMusicIds.isEmpty() ? 1001 : tables.allMusicIds.get(0);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int nid : nekos) rsp.writeBytes(2, builders.buildSingleNekoActions(nid));
+                for (byte[] fr : f.getBytesList(3)) rsp.writeBytes(3, fr);
+                rsp.writeInt(4, musicId).writeInt(5, 1)
+                        .writeBytes(6, builders.buildRewardData(1, 1, 1500))
+                        .writeInt(7, 1).writeInt(8, 30000L * nekos.size()).writeInt(9, 1);
+                sendPacket(out, 3462, rsp.toByteArray(), seqId);
+            }
+            case 3475 -> sendPacket(out, 3476, ProtoWire.resultOkInt(), seqId);
+            case 3477 -> sendPacket(out, 3478, ProtoWire.resultOkInt(), seqId);
+
+            // ---------- Plots (Classic, 4.0, Random, Week) & Events & Buildings ----------
+            case 3101 -> sendPacket(out, 3102, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
+            case 3103 -> {
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                byte[] inp = f.getBytes(1);
+                if (inp != null && inp.length > 0) rsp.writeBytes(2, inp);
+                rsp.writeInt(3, f.getInt(2, 0));
+                sendPacket(out, 3104, rsp.toByteArray(), seqId);
+            }
+            case 3105 -> {
+                int pid = f.getInt(1, 0);
+                if (pid > 0) save.addUniqueInt("completed_plots", pid);
+                sendPacket(out, 3106, ProtoWire.writer().writeSint(1, 0).writeInt(2, pid).toByteArray(), seqId);
+            }
+            case 3117 -> sendPacket(out, 3118, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1001)).writeSint(3, 1).toByteArray(), seqId);
+            case 3119 -> sendPacket(out, 3120, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1001)).writeSint(3, 1).toByteArray(), seqId);
+            case 3121 -> sendPacket(out, 3122, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeSint(3, f.getSint(2, 1001)).toByteArray(), seqId);
+            case 30101 -> sendPacket(out, 30102, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
+            case 30103 -> {
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                byte[] oper = f.getBytes(1);
+                if (oper != null && oper.length > 0) rsp.writeBytes(2, oper);
+                rsp.writeInt(3, f.getInt(2, 0));
+                sendPacket(out, 30104, rsp.toByteArray(), seqId);
+            }
+            case 30105 -> {
+                int pid = f.getInt(1, 0);
+                if (pid > 0) save.addUniqueInt("completed_plots", pid);
+                sendPacket(out, 30106, ProtoWire.writer().writeSint(1, 0).writeInt(2, pid).writeInt(3, pid > 0 ? pid + 1 : 0).toByteArray(), seqId);
+            }
+            case 30107 -> { // CHOOSE_PLOT_ROUTE_REQ
+                int nid = f.getInt(1, 1001);
+                save.put("plot_route", (long) nid);
+                sendPacket(out, 30108, ProtoWire.writer().writeInt(1, 0).writeInt(2, nid).writeInt(4, 0).toByteArray(), seqId);
+            }
+            case 30203 -> sendPacket(out, 30204, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
+            case 30205 -> sendPacket(out, 30206, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId);
+            case 3511 -> { // NK_RANDOM_EVENT_START_REQ
+                int ev = f.getInt(1, 1);
+                sendPacket(out, 3512, ProtoWire.writer().writeInt(1, 0).writeInt(2, ev).writeInt(3, 50).writeInt(3, 50).toByteArray(), seqId);
+            }
+            case 3513 -> { // NK_RANDOM_EVENT_STOP_REQ
+                int ev = f.getInt(1, 1), br = f.getInt(2, 1);
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeInt(2, ev).writeInt(3, br)
+                        .writeBytes(4, builders.buildRewardData(1, 1, 500)).writeInt(5, 0).toByteArray();
+                sendPacket(out, 3514, rsp, seqId);
+            }
+            case 3515 -> { // NK_UPDATE_BUILD_SCIENCE_REQ
+                int sci = f.getInt(1, 1);
+                int lv = save.incrementCounterMap("build_sciences", String.valueOf(sci), 1, 0);
+                ProtoWire.Writer sciMsg = ProtoWire.writer().writeInt(1, sci).writeInt(2, lv);
+                sendPacket(out, 3516, ProtoWire.writer().writeInt(1, 0).writeInt(2, 1).writeMsg(3, sciMsg).toByteArray(), seqId);
+            }
+            case 3517 -> { // NK_REQUEST_UNLOCK_BUILD_REQ
+                int bid = f.getInt(1, 1);
+                if (bid > 0) save.addUniqueInt("unlocked_builds", bid);
+                ProtoWire.Writer bmsg = ProtoWire.writer().writeInt(1, bid).writeInt(3, 1);
+                sendPacket(out, 3518, ProtoWire.writer().writeInt(1, 0).writeMsg(2, bmsg).toByteArray(), seqId);
+            }
+
+            // ---------- Workshops: Alchemy (4201..4214), Garden (63001..63004), Food (64001..64006) ----------
+            case 4201 -> sendPacket(out, 4202, ProtoWire.resultOkSint(), seqId);
+            case 4203 -> sendPacket(out, 4204, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
+            case 4205 -> sendPacket(out, 4206, ProtoWire.resultOkSint(), seqId);
+            case 4207 -> sendPacket(out, 4208, ProtoWire.resultOkSint(), seqId);
+            case 4211 -> { // NK_UNLOCK_CG_REQ
+                int cgId = f.getInt(1, 0);
+                if (cgId > 0) save.addKv(1, List.of(cgId));
+                sendPacket(out, 4212, ProtoWire.resultOkSint(), seqId);
+            }
+            case 4213 -> sendPacket(out, 4214, ProtoWire.writer().writeSint(1, 0).writeSint(2, 0).toByteArray(), seqId);
+            case 63001 -> sendPacket(out, 63002, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 300)).toByteArray(), seqId);
+            case 63003 -> sendPacket(out, 63004, ProtoWire.resultOkSint(), seqId);
+            case 64001 -> sendPacket(out, 64002, ProtoWire.resultOkSint(), seqId);
+            case 64003 -> sendPacket(out, 64004, ProtoWire.resultOkSint(), seqId);
+            case 64005 -> sendPacket(out, 64006, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 300)).toByteArray(), seqId);
+
+            // ---------- Mails, Sign-In, Friends, Moments, Album, KV & Activity ----------
+            case 3301 -> { // NK_FETCH_MAILS_REQ
+                long mailType = f.getSint(1, 1);
+                byte[] rsp = ProtoWire.writer()
+                        .writeSint(1, mailType).writeInt(2, 0).writeInt(3, 0).writeSint(5, 0).writeInt(6, 0).toByteArray();
+                sendPacket(out, 3302, rsp, seqId);
+            }
+            case 3303 -> sendPacket(out, 3304, ProtoWire.writer().writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1)).toByteArray(), seqId);
+            case 3305 -> sendPacket(out, 3306, ProtoWire.resultOkSint(), seqId);
+            case 3307 -> { // NK_RECEIVE_MAIL_ATTACHMENT_REQ
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1))
+                        .writeBytes(3, builders.buildRewardData(1, 1, 500)).writeSint(4, 0).toByteArray();
+                sendPacket(out, 3308, rsp, seqId);
+            }
+            case 3309 -> sendPacket(out, 3310, ProtoWire.writer().writeSint(1, f.getSint(1, 1)).writeSint(2, 0).toByteArray(), seqId);
+            case 3313 -> sendPacket(out, 3314, ProtoWire.resultOkInt(), seqId);
+            case 3315 -> sendPacket(out, 3316, ProtoWire.resultOkInt(), seqId);
+            case 3317 -> sendPacket(out, 3318, ProtoWire.resultOkInt(), seqId);
+            case 3319 -> sendPacket(out, 3320, ProtoWire.resultOkInt(), seqId);
+            case 3135 -> sendPacket(out, 3136, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
+            case 3139 -> sendPacket(out, 3140, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
+            case 4243 -> sendPacket(out, 4244, ProtoWire.resultOkInt(), seqId);
+            case 4273 -> sendPacket(out, 4274, ProtoWire.resultOkInt(), seqId);
+            case 3079 -> sendPacket(out, 3080, ProtoWire.writer().writeSint(1, 0).writeInt(2, 0).toByteArray(), seqId);
+            case 3091 -> sendPacket(out, 3092, ProtoWire.resultOkSint(), seqId);
+            case 3087 -> sendPacket(out, 3088, ProtoWire.writer().writeSint(1, 0).writeInt(2, 0).writeInt(3, 0).writeInt(5, 0).writeInt(6, 0).toByteArray(), seqId);
+            case 3027 -> { // NK_PERSONAL_MOMENT_INFO_REQ
+                ProtoWire.Writer info = ProtoWire.writer()
+                        .writeInt(1, 100001).writeString(2, save.getString("player_name", "LocalPlayer"))
+                        .writeString(3, "").writeString(4, "Local offline research").writeSint(5, 0);
+                sendPacket(out, 3028, ProtoWire.writer().writeMsg(1, info).writeInt(2, 0).writeInt(3, 0).writeInt(4, 0).toByteArray(), seqId);
+            }
+            case 3491 -> sendPacket(out, 3492, ProtoWire.resultOkInt(), seqId);
+            case 41001 -> { // NK_KV_FETCH_REQ
+                int kvKey = f.getInt(1, 0);
+                LinkedHashSet<Integer> ids = new LinkedHashSet<>();
+                if (kvKey == 1) ids.addAll(tables.allCgIds);
+                ids.addAll(save.getKv(kvKey));
+                ProtoWire.Writer val = ProtoWire.writer();
+                for (int x : ids) val.writeMsg(1, ProtoWire.writer().writeInt(1, x));
+                sendPacket(out, 41002, ProtoWire.writer().writeInt(1, 0).writeInt(2, kvKey).writeMsg(3, val).toByteArray(), seqId);
+            }
+            case 41003 -> { // NK_KV_ADD_REQ
+                int kvKey = f.getInt(1, 0);
+                List<Integer> added = new ArrayList<>();
+                byte[] valRaw = f.getBytes(2);
+                if (valRaw != null) {
+                    for (byte[] elem : ProtoWire.decode(valRaw).getBytesList(1)) {
+                        int eid = ProtoWire.decode(elem).getInt(1, 0);
+                        if (eid > 0) added.add(eid);
+                    }
+                }
+                List<Integer> cur = save.addKv(kvKey, added);
+                ProtoWire.Writer val = ProtoWire.writer();
+                for (int x : cur) val.writeMsg(1, ProtoWire.writer().writeInt(1, x));
+                sendPacket(out, 41004, ProtoWire.writer().writeInt(1, 0).writeInt(2, kvKey).writeMsg(3, val).toByteArray(), seqId);
+            }
+            case 60005 -> { // NK_ACTIVITY_PULL_VERSION_REQ
+                String key = f.getString(1, "");
+                sendPacket(out, 60006, ProtoWire.writer().writeSint(1, 0).writeInt(2, 1).writeString(3, key).writeString(4, "").toByteArray(), seqId);
+            }
+            case 60007 -> sendPacket(out, 60008, ProtoWire.writer().writeSint(1, 0).writeInt(2, 1).writeBytes(3, new byte[0]).toByteArray(), seqId);
+            case 62107 -> sendPacket(out, 62108, ProtoWire.writer().writeInt(1, f.getInt(1, 1001)).toByteArray(), seqId);
+
+            default -> {
+                int rspId = cmdId + 1;
+                String rspName = tables.idToName.getOrDefault(rspId, "");
+                if (rspName.endsWith("_RSP")) {
+                    sendPacket(out, rspId, ProtoWire.resultOkInt(), seqId);
+                    System.out.printf("[TCP-LOBBY] SEND STUB cmd=%d (%s)%n", rspId, rspName);
+                } else {
+                    System.out.printf("[TCP-LOBBY] UNHANDLED cmd=%d (%s) len=%d%n", cmdId, cmdName, body.length);
+                }
+            }
+        }
+    }
+}

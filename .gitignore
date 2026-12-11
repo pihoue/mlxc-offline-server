@@ -1,0 +1,17 @@
+# Build outputs
+/out/
+/dist/
+*.class
+*.jar
+
+# Runtime save & logs
+local_save.json
+local_save.json.tmp
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
