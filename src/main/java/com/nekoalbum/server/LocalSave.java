@@ -54,11 +54,11 @@ public final class LocalSave {
             d.put("new_create", true);
             d.put("level", 1L);
             d.put("days", 1L);
-            d.put("master_nekomm", 1001001L);
+            d.put("master_nekomm", 1014001L);
             d.put("plot_route", 999L); // PLOT_UNKONWN -> triggers LobbyReadyForNewAccount + Tutorial1_1_StartAnimation
             d.put("tutorial_skip", 0L);
             d.put("tutorial_ids", new ArrayList<>());
-            d.put("unlocked_nekos", new ArrayList<>(List.of(1001L))); // starter catgirl: 琉璃 (1001)
+            d.put("unlocked_nekos", new ArrayList<>(List.of(1014L))); // starter catgirl: 琉璃 (1014)
             d.put("unlocked_functions", new ArrayList<>());
             d.put("unlocked_cgs", new ArrayList<>());
             assets.put("1", 1000L);   // AT_COIN
@@ -237,6 +237,17 @@ public final class LocalSave {
         }
         list.add((long) val);
         save();
+    }
+
+    public synchronized int getPropCount(int propId, int defaultCount) {
+        return getCounterMap("backpack", String.valueOf(propId), defaultCount);
+    }
+
+    public synchronized int consumeProp(int propId, int delta, int defaultCount) {
+        int cur = getCounterMap("backpack", String.valueOf(propId), defaultCount);
+        int next = Math.max(0, cur - Math.max(1, delta));
+        setCounterMap("backpack", String.valueOf(propId), next);
+        return next;
     }
 
     @SuppressWarnings("unchecked")

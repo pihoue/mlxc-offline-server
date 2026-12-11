@@ -153,7 +153,7 @@ public final class PayloadBuilders {
         String playerName = save.getString("player_name", save.isFullTest() ? "LocalPlayer" : "新晋铲屎官");
         int level = save.getInt("level", save.isFullTest() ? 30 : 1);
         int iconId = save.getInt("icon_id", 1);
-        long masterUid = save.getLong("master_nekomm", 1001001L);
+        long masterUid = save.getLong("master_nekomm", save.isFullTest() ? 1001001L : 1014001L);
         int plotRoute = save.getInt("plot_route", save.isFullTest() ? 2 : 999);
         int lobbyId = save.getInt("lobby_id", 1);
         int days = save.getInt("days", save.isFullTest() ? 7 : 1);
@@ -166,10 +166,11 @@ public final class PayloadBuilders {
         nekommData.writeInt(2, 0).writeInt(4, 1).writeInt(5, 0);
 
         ProtoWire.Writer backpack = ProtoWire.writer();
-        if (save.isFullTest()) {
-            int idx = 1;
-            for (int pid : tables.starterPropIds) {
-                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, idx++).writeInt(2, pid).writeInt(3, 99));
+        int defaultPropCount = save.isFullTest() ? 99 : 5;
+        for (int pid : tables.starterPropIds) {
+            int cnt = save.getPropCount(pid, defaultPropCount);
+            if (cnt > 0) {
+                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
             }
         }
 
