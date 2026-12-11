@@ -267,9 +267,11 @@ public final class PayloadBuilders {
         for (int tid : save.getIntList("tutorial_ids", List.of())) {
             tutorialData.writeInt(2, tid);
         }
-        ProtoWire.Writer plotComp = ProtoWire.writer().writeInt(2, 0);
-        for (int pid : save.getIntList("completed_plots", List.of())) {
-            plotComp.writeInt(1, pid);
+        List<Integer> completedPlots = save.getIntList("completed_plots", List.of());
+        int lastCompId = completedPlots.isEmpty() ? 0 : completedPlots.get(completedPlots.size() - 1);
+        ProtoWire.Writer plotComp = ProtoWire.writer().writeInt(2, lastCompId);
+        for (int pid : completedPlots) {
+            plotComp.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, now));
         }
         ProtoWire.Writer preparePlotMan = ProtoWire.writer().writeInt(1, 0).writeInt(2, 10001);
         ProtoWire.Writer preparePlotWoman = ProtoWire.writer().writeInt(1, 1).writeInt(2, 20001);
