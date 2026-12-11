@@ -16,10 +16,23 @@ public final class GameTables {
     public final Map<Integer, String> idToName = new HashMap<>();
     public final Map<String, Integer> nameToId = new HashMap<>();
 
+    public record EntrustQuestCfg(int id, int groupId, List<Integer> subTaskIds,
+                                  int rt1, int rp1, int rc1,
+                                  int rt2, int rp2, int rc2,
+                                  int rt3, int rp3, int rc3) {}
+
+    public record SubEntrustQuestCfg(int id, int type, int param1, int param2) {}
+
+    public record FunctionUnlockRule(int funcId, int unlockType1, int unlock1Value1) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
     public final List<Integer> allFunctionIds;
+    public final List<Integer> starterFunctionIds;
+    public final List<FunctionUnlockRule> functionUnlockRules;
+    public final Map<Integer, EntrustQuestCfg> entrustQuests;
+    public final Map<Integer, SubEntrustQuestCfg> subEntrustQuests;
     public final List<Integer> allPveLevelIds;
     public final List<Integer> allActionAppearIds;
     public final List<Integer> allDanceActionIds;
@@ -42,6 +55,14 @@ public final class GameTables {
         this.allCgIds = List.copyOf(loadTableIds("CGConfig.bytes"));
         this.allMusicIds = List.copyOf(loadTableIds("res_dance_music_config.bytes"));
         this.allFunctionIds = List.copyOf(loadTableIds("NewFunctionConfig.bytes"));
+        this.functionUnlockRules = List.copyOf(loadFunctionUnlockRules());
+        List<Integer> starterFuncs = new ArrayList<>();
+        for (FunctionUnlockRule r : this.functionUnlockRules) {
+            if (r.unlockType1() == 0) starterFuncs.add(r.funcId());
+        }
+        this.starterFunctionIds = List.copyOf(starterFuncs);
+        this.entrustQuests = Collections.unmodifiableMap(loadEntrustQuests());
+        this.subEntrustQuests = Collections.unmodifiableMap(loadSubEntrustQuests());
         List<Integer> pve = loadTableIds("res_dance_pve_level_config.bytes");
         this.allPveLevelIds = pve.isEmpty() ? List.of(10101) : List.copyOf(pve);
         List<Integer> appears = loadTableIds("nekoActionAppear.bytes");
@@ -163,6 +184,110 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load CommodityConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private int[] decodeSparseIntRecord(ByteBuffer bb, int pos, int rlen, int numFields) {
+        int[] vals = new int[numFields];
+        if (rlen < 4) return vals;
+        int mask = bb.getInt(pos);
+        int off = pos + 4;
+        int end = pos + rlen;
+        for (int idx = 0; idx < numFields; idx++) {
+            if (((mask >>> idx) & 1) == 0 && off + 4 <= end) {
+                vals[idx] = bb.getInt(off);
+                off += 4;
+            }
+        }
+        return vals;
+    }
+
+    private List<FunctionUnlockRule> loadFunctionUnlockRules() {
+        Path path = tableDir.resolve("NewFunctionConfig.bytes");
+        List<FunctionUnlockRule> res = new ArrayList<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                // Fields: 0=id,1=functiontype,2=desc,3=unlockbuilding,4=conditionrequire,5=unlocktype1,6=unlock1value1
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 8);
+                res.add(new FunctionUnlockRule(rid, v[5], v[6]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load NewFunctionConfig rules: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, EntrustQuestCfg> loadEntrustQuests() {
+        Path path = tableDir.resolve("EntrustQuestConfig.bytes");
+        Map<Integer, EntrustQuestCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                // 0=id,1=frontid,2=groupid,3=unlockcond,4=dropid,5=isplay,
+                // 6=rt1,7=rp1,8=rc1,9=rt2,10=rp2,11=rc2,12=rt3,13=rp3,14=rc3,
+                // 15=showreward,16=sub1,17=sub2,18=sub3,19=sub4,20=time
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 21);
+                List<Integer> subs = new ArrayList<>(4);
+                for (int s = 16; s <= 19; s++) {
+                    if (v[s] > 0) subs.add(v[s]);
+                }
+                int grp = v[2] > 0 ? v[2] : 1;
+                res.put(rid, new EntrustQuestCfg(rid, grp, List.copyOf(subs),
+                        v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load EntrustQuestConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, SubEntrustQuestCfg> loadSubEntrustQuests() {
+        Path path = tableDir.resolve("SubEntrustQuestConfig.bytes");
+        Map<Integer, SubEntrustQuestCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                // 0=id,1=desc,2=missiondesc,3=type,4=param1,5=param2
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 6);
+                res.put(rid, new SubEntrustQuestCfg(rid, v[3], v[4], v[5]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load SubEntrustQuestConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

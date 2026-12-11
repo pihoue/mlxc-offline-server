@@ -58,8 +58,13 @@ public final class LocalSave {
             d.put("plot_route", 999L); // PLOT_UNKONWN -> triggers LobbyReadyForNewAccount + Tutorial1_1_StartAnimation
             d.put("tutorial_skip", 0L);
             d.put("tutorial_ids", new ArrayList<>());
+            d.put("entrust_quest_id", 1L);
+            d.put("entrust_group_id", 1L);
+            d.put("entrust_finished_quests", new ArrayList<>());
             d.put("unlocked_nekos", new ArrayList<>(List.of(1014L))); // starter catgirl: 琉璃 (1014)
-            d.put("unlocked_functions", new ArrayList<>());
+            List<Long> starterFuncs = new ArrayList<>();
+            for (int fid : tables.starterFunctionIds) starterFuncs.add((long) fid);
+            d.put("unlocked_functions", starterFuncs);
             d.put("unlocked_cgs", new ArrayList<>());
             assets.put("1", 1000L);   // AT_COIN
             assets.put("2", 100L);    // AT_DIAMOND
@@ -180,7 +185,68 @@ public final class LocalSave {
 
     public synchronized List<Integer> getUnlockedFunctionIds() {
         if (isFullTest()) return tables.allFunctionIds;
-        return getIntList("unlocked_functions", List.of());
+        LinkedHashSet<Integer> merged = new LinkedHashSet<>(tables.starterFunctionIds);
+        merged.addAll(getIntList("unlocked_functions", List.of()));
+        int curQid = getEntrustQuestId();
+        int curGrp = getEntrustGroupId();
+        for (GameTables.FunctionUnlockRule rule : tables.functionUnlockRules) {
+            if (rule.unlockType1() == 0) {
+                merged.add(rule.funcId());
+            } else if (rule.unlockType1() == 2 && curQid > rule.unlock1Value1()) {
+                merged.add(rule.funcId());
+            } else if (rule.unlockType1() == 3 && curGrp > rule.unlock1Value1()) {
+                merged.add(rule.funcId());
+            }
+        }
+        return new ArrayList<>(merged);
+    }
+
+    public synchronized int getEntrustQuestId() {
+        return getInt("entrust_quest_id", isFullTest() ? 0 : 1);
+    }
+
+    public synchronized int getEntrustGroupId() {
+        int qid = getEntrustQuestId();
+        GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+        if (cfg != null) return cfg.groupId();
+        return getInt("entrust_group_id", 1);
+    }
+
+    public synchronized int getEntrustSubProgress(int subId) {
+        return getCounterMap("entrust_sub_progress", String.valueOf(subId), 0);
+    }
+
+    public synchronized void setEntrustSubProgress(int subId, int progress) {
+        setCounterMap("entrust_sub_progress", String.valueOf(subId), progress);
+    }
+
+    public synchronized List<Integer> advanceEntrustQuest(int completedQid) {
+        Set<Integer> before = new LinkedHashSet<>(getUnlockedFunctionIds());
+        int nextQid = completedQid + 1;
+        GameTables.EntrustQuestCfg prevCfg = tables.entrustQuests.get(completedQid);
+        GameTables.EntrustQuestCfg nextCfg = tables.entrustQuests.get(nextQid);
+        int prevGrp = prevCfg != null ? prevCfg.groupId() : getEntrustGroupId();
+        int nextGrp = nextCfg != null ? nextCfg.groupId() : prevGrp;
+
+        if (nextGrp != prevGrp) {
+            data.put("entrust_finished_quests", new ArrayList<>());
+        } else {
+            addUniqueInt("entrust_finished_quests", completedQid);
+        }
+        data.put("entrust_quest_id", (long) (nextCfg != null ? nextQid : 0));
+        data.put("entrust_group_id", (long) nextGrp);
+        data.put("entrust_sub_progress", new LinkedHashMap<>());
+
+        Set<Integer> after = new LinkedHashSet<>(getUnlockedFunctionIds());
+        List<Integer> newlyUnlocked = new ArrayList<>();
+        for (int fid : after) {
+            if (!before.contains(fid)) {
+                newlyUnlocked.add(fid);
+                addUniqueInt("unlocked_functions", fid);
+            }
+        }
+        save();
+        return newlyUnlocked;
     }
 
     public synchronized List<Integer> getUnlockedCgIds() {

@@ -208,15 +208,35 @@ public final class LobbyTcpServer {
 
             // ---------- Catgirl Room, Touch, Travel, Hatch & Cattery ----------
             case 3001 -> { // NK_CAT_HATCH_REQ
-                int typeId = tables.allNekoTypeIds.get(ThreadLocalRandom.current().nextInt(tables.allNekoTypeIds.size()));
-                save.addUniqueInt("unlocked_nekos", typeId);
+                int catteryId = (int) f.getSint(1, 1);
+                if (catteryId <= 0) catteryId = f.getInt(1, 1);
+                if (catteryId <= 0) catteryId = 1;
+                int catTypeId = save.getCounterMap("cattery_type", String.valueOf(catteryId), 1010);
+                save.setCounterMap("cattery_state", String.valueOf(catteryId), 0); // CS_IDLE
+                save.addUniqueInt("unlocked_nekos", catTypeId);
                 byte[] rsp = ProtoWire.writer()
-                        .writeBytes(1, builders.buildPlayerNekomm(save, typeId))
+                        .writeBytes(1, builders.buildPlayerNekomm(save, catTypeId))
+                        .writeBytes(2, builders.buildCattery(catteryId, 0, 0, 0, 0))
                         .writeBytes(3, builders.buildRewardData(1, 1, 500))
-                        .writeInt(4, typeId)
+                        .writeInt(4, catTypeId)
                         .toByteArray();
                 sendPacket(out, 3002, rsp, seqId);
-                System.out.printf("[TCP-LOBBY] SEND cmd=3002 (NK_CAT_HATCH_RSP) type=%d len=%d%n", typeId, rsp.length);
+                System.out.printf("[TCP-LOBBY] SEND cmd=3002 (NK_CAT_HATCH_RSP) cattery=%d type=%d len=%d%n", catteryId, catTypeId, rsp.length);
+                advanceEntrustByType(out, save, 47, 0, 1); // EQT_CATTERY_REWARD
+            }
+            case 3003 -> { // NK_CAT_FEED_REQ
+                int catteryId = (int) f.getSint(1, 1);
+                if (catteryId <= 0) catteryId = f.getInt(1, 1);
+                if (catteryId <= 0) catteryId = 1;
+                int catTypeId = 1010;
+                save.setCounterMap("cattery_state", String.valueOf(catteryId), 3); // CS_HATCHED (ready immediately)
+                save.setCounterMap("cattery_type", String.valueOf(catteryId), catTypeId);
+                byte[] rsp = ProtoWire.writer()
+                        .writeBytes(1, builders.buildCattery(catteryId, 3, catTypeId, now, 5))
+                        .toByteArray();
+                sendPacket(out, 3004, rsp, seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=3004 (NK_CAT_FEED_RSP) cattery=%d state=CS_HATCHED%n", catteryId);
+                advanceEntrustByType(out, save, 1, 0, 1); // EQT_FEED_CAT
             }
             case 3005 -> { // NK_NEKOMM_TRAVEL_REQ
                 long uid = f.getLong(1, 1001001L);
@@ -249,14 +269,34 @@ public final class LobbyTcpServer {
                         .writeInt(5, 99).writeInt(7, 99).writeInt(8, favor)
                         .toByteArray();
                 sendPacket(out, 3036, rsp, seqId);
+                int touchTypeId = (int) (uid > 10000 ? uid / 1000 : uid);
+                advanceEntrustByType(out, save, 19, touchTypeId, 1); // EQT_ADD_MOOD_VALUE
+                advanceEntrustByType(out, save, 9, touchTypeId, 1);  // EQT_NEKO_FAVOR
             }
             case 3233 -> { // NK_ASK_REFRESH_NEKO_HP_REQ
                 long uid = f.getLong(1, 1001001L);
                 byte[] rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, uid).writeInt(3, 3600).writeInt(4, 0).toByteArray();
                 sendPacket(out, 3234, rsp, seqId);
             }
-            case 3281 -> sendPacket(out, 3282, ProtoWire.resultOkInt(), seqId); // NK_CLEAR_CATTERY_REQ
-            case 3283 -> sendPacket(out, 3284, ProtoWire.resultOkInt(), seqId); // NK_CATTERY_INFO_REQ
+            case 3281 -> { // NK_CLEAR_CATTERY_REQ
+                int catteryId = (int) f.getSint(1, 1);
+                if (catteryId <= 0) catteryId = 1;
+                save.setCounterMap("cattery_state", String.valueOf(catteryId), 0);
+                byte[] rsp = ProtoWire.writer()
+                        .writeInt(1, 0)
+                        .writeBytes(2, builders.buildCattery(catteryId, 0, 0, 0, 0))
+                        .toByteArray();
+                sendPacket(out, 3282, rsp, seqId);
+            }
+            case 3283 -> { // NK_CATTERY_INFO_REQ
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int cid = 1; cid <= 3; cid++) {
+                    int st = save.getCounterMap("cattery_state", String.valueOf(cid), 0);
+                    int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", String.valueOf(cid), 1010);
+                    rsp.writeBytes(2, builders.buildCattery(cid, st, tid, st == 0 ? 0 : now, st == 0 ? 0 : 5));
+                }
+                sendPacket(out, 3284, rsp.toByteArray(), seqId);
+            }
             case 3707 -> sendPacket(out, 3708, ProtoWire.resultOkInt(), seqId); // NK_ASK_SYN_CATTERY_DATA_REQ
             case 4001 -> { // USE_CAT_REQ
                 int cid = f.getInt(1, 1);
@@ -267,6 +307,32 @@ public final class LobbyTcpServer {
                 int nid = f.getInt(1, 1001);
                 if (nid > 0) save.put("master_nekomm", (long) nid * 1000L + 1L);
                 sendPacket(out, 4228, ProtoWire.resultOkInt(), seqId);
+                if (nid > 0) advanceEntrustByType(out, save, 54, nid, 1); // EQT_VISIT_NEKO_ROOM
+            }
+
+            // ---------- Entrust Quest Rewards (3503/3504) ----------
+            case 3503 -> { // NK_QUEST_ENTRUST_RECEIVE_REWARD_REQ
+                int qid = f.getInt(1, save.getEntrustQuestId());
+                if (qid <= 0) qid = save.getEntrustQuestId();
+                GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, qid);
+                if (cfg != null) {
+                    grantEntrustReward(save, rsp, cfg.rt1(), cfg.rp1(), cfg.rc1());
+                    grantEntrustReward(save, rsp, cfg.rt2(), cfg.rp2(), cfg.rc2());
+                    grantEntrustReward(save, rsp, cfg.rt3(), cfg.rp3(), cfg.rc3());
+                }
+                sendPacket(out, 3504, rsp.toByteArray(), seqId);
+                List<Integer> newlyUnlocked = save.advanceEntrustQuest(qid);
+                System.out.printf("[TCP-LOBBY] SEND cmd=3504 (NK_QUEST_ENTRUST_RECEIVE_REWARD_RSP) qid=%d -> next=%d newlyUnlocked=%s%n",
+                        qid, save.getEntrustQuestId(), newlyUnlocked);
+                if (!newlyUnlocked.isEmpty()) {
+                    ProtoWire.Writer uw = ProtoWire.writer();
+                    for (int fid : newlyUnlocked) uw.writeSint(1, fid);
+                    byte[] ubytes = uw.toByteArray();
+                    sendPacket(out, 50010, ubytes, 0);
+                    sendPacket(out, 50108, ubytes, 0);
+                }
+                sendPacket(out, 1999, builders.buildPlayerDataSyncEntrust(save), 0);
             }
 
             // ---------- Travel Rewards, Route & Postcards ----------
@@ -890,6 +956,44 @@ public final class LobbyTcpServer {
                     System.out.printf("[TCP-LOBBY] UNHANDLED cmd=%d (%s) len=%d%n", cmdId, cmdName, body.length);
                 }
             }
+        }
+    }
+
+    private void grantEntrustReward(LocalSave save, ProtoWire.Writer rsp, int rt, int rp, int rc) {
+        if (rt <= 0 || rc <= 0) return;
+        rsp.writeBytes(3, builders.buildRewardData(rt, rp, rc));
+        if (rt == 1) { // AT_COIN
+            save.addAssetDelta(1, rc);
+        } else if (rt == 2) { // AT_DIAMOND
+            save.addAssetDelta(2, rc);
+        } else if (rt == 3 && rp > 0) { // RT_PROP
+            int defaultPropCount = save.isFullTest() ? 99 : 5;
+            int cur = save.getPropCount(rp, defaultPropCount);
+            save.setCounterMap("backpack", String.valueOf(rp), cur + rc);
+        }
+    }
+
+    private void advanceEntrustByType(OutputStream out, LocalSave save, int eqType, int param1, int delta) throws IOException {
+        int qid = save.getEntrustQuestId();
+        GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+        if (qid <= 0 || cfg == null) return;
+        boolean changed = false;
+        for (int subId : cfg.subTaskIds()) {
+            GameTables.SubEntrustQuestCfg sc = tables.subEntrustQuests.get(subId);
+            if (sc == null || sc.type() != eqType) continue;
+            if (sc.param1() > 0 && param1 > 0 && sc.param1() != param1) continue;
+            int target = sc.param2() > 0 ? sc.param2() : 1;
+            int cur = save.getEntrustSubProgress(subId);
+            if (cur < target) {
+                int next = Math.min(target, cur + Math.max(1, delta));
+                save.setEntrustSubProgress(subId, next);
+                changed = true;
+                System.out.printf("[ENTRUST] qid=%d sub=%d (type=%d) progress %d -> %d/%d%n",
+                        qid, subId, eqType, cur, next, target);
+            }
+        }
+        if (changed) {
+            sendPacket(out, 1999, builders.buildPlayerDataSyncEntrust(save), 0);
         }
     }
 }

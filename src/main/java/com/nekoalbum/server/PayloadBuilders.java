@@ -146,6 +146,62 @@ public final class PayloadBuilders {
         return ProtoWire.writer().writeMsg(1, datas).toByteArray();
     }
 
+    public byte[] buildEntrustQuestData(LocalSave save) {
+        int qid = save.getEntrustQuestId();
+        GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+        if (qid <= 0 || cfg == null) {
+            return ProtoWire.writer().writeInt(1, 0).toByteArray();
+        }
+        ProtoWire.Writer w = ProtoWire.writer().writeInt(1, qid);
+        boolean allDone = !cfg.subTaskIds().isEmpty();
+        for (int subId : cfg.subTaskIds()) {
+            GameTables.SubEntrustQuestCfg sc = tables.subEntrustQuests.get(subId);
+            int target = (sc != null && sc.param2() > 0) ? sc.param2() : 1;
+            int prog = save.getEntrustSubProgress(subId);
+            boolean done = prog >= target;
+            if (!done) allDone = false;
+            ProtoWire.Writer sw = ProtoWire.writer()
+                    .writeInt(1, subId)
+                    .writeInt(2, Math.min(prog, target))
+                    .writeSint(3, done ? 1 : 0)
+                    .writeInt(4, done ? 1 : 0);
+            w.writeMsg(4, sw);
+        }
+        w.writeSint(2, allDone ? 1 : 0)
+                .writeSint(3, 0)
+                .writeSint(5, cfg.groupId());
+        for (int fqid : save.getIntList("entrust_finished_quests", List.of())) {
+            w.writeSint(6, fqid);
+        }
+        w.writeSint(7, 0).writeSint(8, 0);
+        return w.toByteArray();
+    }
+
+    /**
+     * Builds cmd=1999 (NK_PLAYER_DATA_SYNC) pushing updated entrust_quests (field 21) and assets (field 2).
+     */
+    public byte[] buildPlayerDataSyncEntrust(LocalSave save) {
+        ProtoWire.Writer datas = ProtoWire.writer();
+        for (Map.Entry<String, Long> e : save.getAssets().entrySet()) {
+            datas.writeMsg(2, ProtoWire.writer()
+                    .writeInt(1, Integer.parseInt(e.getKey()))
+                    .writeSint(2, e.getValue()));
+        }
+        datas.writeBytes(21, buildEntrustQuestData(save));
+        return ProtoWire.writer().writeMsg(1, datas).toByteArray();
+    }
+
+    public byte[] buildCattery(int catteryId, int state, int typeId, long endTime, int duration) {
+        return ProtoWire.writer()
+                .writeSint(1, catteryId)
+                .writeInt(2, catteryId)
+                .writeInt(3, typeId)
+                .writeSint(4, state)
+                .writeInt(5, endTime)
+                .writeSint(6, duration)
+                .toByteArray();
+    }
+
     public byte[] buildBackpack(LocalSave save) {
         ProtoWire.Writer backpack = ProtoWire.writer();
         int defaultPropCount = save.isFullTest() ? 99 : 5;
@@ -219,16 +275,7 @@ public final class PayloadBuilders {
         ProtoWire.Writer preparePlotWoman = ProtoWire.writer().writeInt(1, 1).writeInt(2, 20001);
         ProtoWire.Writer preparePlotNone = ProtoWire.writer().writeInt(1, 2).writeInt(2, 10001);
 
-        ProtoWire.Writer subQuest = ProtoWire.writer()
-                .writeInt(1, 1).writeInt(2, 1).writeSint(3, 1).writeInt(4, 0);
-        ProtoWire.Writer entrustQuests = ProtoWire.writer()
-                .writeInt(1, 1)
-                .writeSint(2, 1)
-                .writeSint(3, 1)
-                .writeMsg(4, subQuest)
-                .writeSint(5, 1)
-                .writeSint(7, 1)
-                .writeSint(8, 1);
+        byte[] entrustQuestsBytes = buildEntrustQuestData(save);
 
         ProtoWire.Writer cumulativeSignIn = ProtoWire.writer()
                 .writeBool(1, true)
@@ -260,7 +307,7 @@ public final class PayloadBuilders {
                 .writeMsg(23, tutorialData)
                 .writeInt(25, tutorialSkip)
                 .writeInt(26, lobbyId)
-                .writeMsg(27, entrustQuests)
+                .writeBytes(27, entrustQuestsBytes)
                 .writeMsg(30, preparePlotMan)
                 .writeMsg(30, preparePlotWoman)
                 .writeMsg(30, preparePlotNone)
