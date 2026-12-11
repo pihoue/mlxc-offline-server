@@ -225,6 +225,28 @@ public final class LocalSave {
         return next;
     }
 
+    public synchronized int getCounterMap(String mapKey, String subKey, int def) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        Object v = m.get(subKey);
+        return (v instanceof Number n) ? n.intValue() : def;
+    }
+
+    public synchronized void setCounterMap(String mapKey, String subKey, int val) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        m.put(subKey, (long) val);
+        save();
+    }
+
+    public synchronized long addAssetDelta(int assetType, long delta) {
+        Map<String, Object> assets = getOrCreateMap("assets");
+        String k = String.valueOf(assetType);
+        long cur = (assets.get(k) instanceof Number n) ? n.longValue() : 0L;
+        long next = Math.max(0L, cur + delta);
+        assets.put(k, next);
+        save();
+        return next;
+    }
+
     public synchronized void putActionGroup(int groupId, List<Integer> actions) {
         Map<String, Object> ag = getOrCreateMap("action_groups");
         List<Long> longs = new ArrayList<>(actions.size());

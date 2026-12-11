@@ -125,8 +125,10 @@ public final class LobbyTcpServer {
                 byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
                 sendPacket(out, 50008, unlockRsp, 0);
                 sendPacket(out, 50106, unlockRsp, 0);
-                System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d%n",
-                        tables.allFunctionIds.size(), unlockRsp.length);
+                byte[] syncRsp = builders.buildPlayerDataSyncNekomms();
+                sendPacket(out, 1999, syncRsp, 0);
+                System.out.printf("[TCP-LOBBY] PUSH cmd=50008 & 50106 (UNLOCK_FUNCTION_LIST_RSP) count=%d len=%d | cmd=1999 (NK_PLAYER_DATA_SYNC) len=%d%n",
+                        tables.allFunctionIds.size(), unlockRsp.length, syncRsp.length);
             }
             case 50007, 50105 -> { // (NEW_)NK_GET_UNLOCK_FUNCTION_LIST_REQ
                 byte[] unlockRsp = builders.buildUnlockFunctionListRsp();
@@ -604,17 +606,32 @@ public final class LobbyTcpServer {
             case 4331 -> sendPacket(out, 4332, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // FETTER_TRANSFER
             case 62101, 62103, 62105 -> { // NK_FETTER_UPDATE_STAR / LEVEL / EQUIP
                 long fid = f.getSint(1, 1);
+                String fk = String.valueOf(fid);
+                int star = (cmdId == 62101)
+                        ? save.incrementCounterMap("fetter_star", fk, 1, 1)
+                        : save.getCounterMap("fetter_star", fk, 1);
+                int lv = (cmdId == 62103)
+                        ? save.incrementCounterMap("fetter_level", fk, 1, 1)
+                        : save.getCounterMap("fetter_level", fk, 1);
+                int equip = (cmdId == 62105) ? 1 : 0;
+                if (cmdId == 62105) {
+                    long masterUid = save.getLong("master_nekomm", 1001001L);
+                    int nekoType = (int) (masterUid > 10000 ? masterUid / 1000 : masterUid);
+                    save.setCounterMap("neko_equip_fetter", String.valueOf(nekoType), (int) fid);
+                }
                 ProtoWire.Writer info = ProtoWire.writer()
-                        .writeSint(1, fid).writeSint(2, 5).writeSint(3, 10)
-                        .writeSint(4, cmdId == 62105 ? 1 : 0).writeSint(5, 1001).writeInt(6, 0);
+                        .writeSint(1, fid).writeSint(2, star).writeSint(3, lv)
+                        .writeSint(4, equip).writeSint(5, 1001).writeInt(6, 0);
                 sendPacket(out, cmdId + 1, ProtoWire.writer().writeSint(1, 0).writeMsg(2, info).toByteArray(), seqId);
             }
 
             // ---------- Catgirl Progression, Gifts, Profile & Room ----------
             case 3017 -> { // NK_UPGRADE_REQ (field 1 is uid!)
                 long uid = f.getLong(1, 1001001L);
+                int star = save.incrementCounterMap("neko_star", String.valueOf(uid), 1, 5);
+                save.addAssetDelta(1, 500);
                 byte[] rsp = ProtoWire.writer()
-                        .writeInt(1, uid).writeInt(2, 5).writeInt(3, 100).writeInt(4, 100)
+                        .writeInt(1, uid).writeInt(2, star).writeInt(3, 100).writeInt(4, 100)
                         .writeBytes(5, builders.buildRewardData(1, 1, 500)).toByteArray();
                 sendPacket(out, 3018, rsp, seqId);
             }

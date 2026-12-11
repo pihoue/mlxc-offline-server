@@ -82,12 +82,14 @@ public final class PayloadBuilders {
 
     public byte[] buildPlayerNekomm(int typeId) {
         long uid = (long) typeId * 1000L + 1L;
+        int star = save.getCounterMap("neko_star", String.valueOf(uid), 5);
+        int equipFetter = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
         ProtoWire.Writer w = ProtoWire.writer()
                 .writeInt(1, uid)       // uid
                 .writeInt(2, typeId)    // type_id
                 .writeSint(3, 0)        // state (NS_IDLE)
                 .writeInt(4, 0)         // end_time
-                .writeInt(5, 5)         // star
+                .writeInt(5, star)      // star
                 .writeInt(7, 0);        // step_num
 
         for (int fid : save.getWearingFashions(typeId, 1)) {
@@ -103,7 +105,22 @@ public final class PayloadBuilders {
                 .writeInt(12, 100)      // hp
                 .writeInt(13, 100)      // motivation
                 .writeInt(14, 0);       // is_injuryed
+        if (equipFetter > 0) {
+            w.writeInt(36, equipFetter);
+        }
         return w.toByteArray();
+    }
+
+    /**
+     * Builds cmd=1999 (NK_PLAYER_DATA_SYNC) pushing nekomms so FashionDataMgr.ownfashions1/2
+     * is populated via RefreshNekoFashion right after login.
+     */
+    public byte[] buildPlayerDataSyncNekomms() {
+        ProtoWire.Writer datas = ProtoWire.writer();
+        for (int typeId : tables.allNekoTypeIds) {
+            datas.writeBytes(5, buildPlayerNekomm(typeId));
+        }
+        return ProtoWire.writer().writeMsg(1, datas).toByteArray();
     }
 
     public byte[] buildLobbyLoginRsp(long accountId) {

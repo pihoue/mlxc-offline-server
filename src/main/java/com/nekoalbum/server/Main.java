@@ -46,8 +46,9 @@ public final class Main {
         PayloadBuilders builders = new PayloadBuilders(tables, save);
 
         byte[] testLogin = builders.buildLobbyLoginRsp(100001L);
+        byte[] testSync = builders.buildPlayerDataSyncNekomms();
         long loadMs = System.currentTimeMillis() - t0;
-        System.out.printf("[INIT] Loaded tables in %d ms | nekos=%d cgs=%d fashions=%d music=%d funcs=%d pve=%d props=%d loginBytes=%d%n",
+        System.out.printf("[INIT] Loaded tables in %d ms | nekos=%d cgs=%d fashions=%d music=%d funcs=%d pve=%d props=%d loginBytes=%d syncBytes=%d%n",
                 loadMs,
                 tables.allNekoTypeIds.size(),
                 tables.allCgIds.size(),
@@ -56,10 +57,14 @@ public final class Main {
                 tables.allFunctionIds.size(),
                 tables.allPveLevelIds.size(),
                 tables.starterPropIds.size(),
-                testLogin.length);
+                testLogin.length,
+                testSync.length);
 
         if (testLogin.length < 1 || testLogin.length > 65000) {
             throw new IllegalStateException("LOBBY_LOGIN_RSP exceeds TCP frame limit (1..65000): " + testLogin.length);
+        }
+        if (testSync.length < 1 || testSync.length > 65000) {
+            throw new IllegalStateException("NK_PLAYER_DATA_SYNC exceeds TCP frame limit (1..65000): " + testSync.length);
         }
         if (selfTest) {
             System.out.println("[SELF-TEST] PASS");
