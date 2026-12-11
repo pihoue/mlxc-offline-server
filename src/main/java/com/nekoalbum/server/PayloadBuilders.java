@@ -281,11 +281,27 @@ public final class PayloadBuilders {
 
         byte[] entrustQuestsBytes = buildEntrustQuestData(save);
 
+        ProtoWire.Writer dailyQuestsData = ProtoWire.writer();
+        for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
+            int prog = save.getCounterMap("daily_quest_progress", String.valueOf(dq.id()), dq.targetValue());
+            int rewarded = save.getCounterMap("daily_quest_rewarded", String.valueOf(dq.id()), 0);
+            dailyQuestsData.writeMsg(1, ProtoWire.writer()
+                    .writeInt(1, dq.id())
+                    .writeInt(2, prog)
+                    .writeSint(3, rewarded));
+        }
+
+        List<Integer> signedDays = save.getIntList("sign_in_days", List.of());
+        ProtoWire.Writer signInData = ProtoWire.writer().writeBool(1, false);
+        for (int d = 1; d <= 7; d++) {
+            signInData.writeMsg(2, ProtoWire.writer().writeInt(1, d).writeBool(2, signedDays.contains(d)));
+        }
+
+        List<Integer> cumSignedDays = save.getIntList("cumulative_sign_in_days", List.of());
         ProtoWire.Writer cumulativeSignIn = ProtoWire.writer()
-                .writeBool(1, true)
-                .writeInt(2, save.isFullTest() ? 7 : 1);
-        int signDays = save.isFullTest() ? 7 : 1;
-        for (int d = 1; d <= signDays; d++) cumulativeSignIn.writeInt(3, d);
+                .writeBool(1, false)
+                .writeInt(2, Math.max(days, 1));
+        for (int d : cumSignedDays) cumulativeSignIn.writeInt(3, d);
 
         ProtoWire.Writer player = ProtoWire.writer()
                 .writeInt(1, accountId)
@@ -312,9 +328,11 @@ public final class PayloadBuilders {
                 .writeMsg(11, limitNums)
                 .writeBytes(12, new byte[0])
                 .writeMsg(14, plotComp)
+                .writeMsg(16, dailyQuestsData)
                 .writeInt(21, days)
                 .writeMsg(22, prayPower)
                 .writeMsg(23, tutorialData)
+                .writeMsg(24, signInData)
                 .writeInt(25, tutorialSkip)
                 .writeInt(26, lobbyId)
                 .writeBytes(27, entrustQuestsBytes)

@@ -25,6 +25,12 @@ public final class GameTables {
 
     public record FunctionUnlockRule(int funcId, int unlockType1, int unlock1Value1) {}
 
+    public record CommodityCfg(int id, int shopId, int propId, int sellNum, int assetType, int sellPrice) {}
+
+    public record DailyQuestCfg(int id, int type, int target, int targetValue,
+                                int rt1, int rp1, int rc1,
+                                int rt2, int rp2, int rc2) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -39,6 +45,8 @@ public final class GameTables {
     public final Map<Integer, List<Integer>> nekoFashions;
     public final List<Integer> allFashionIds;
     public final Map<Integer, List<Integer>> shopItemsByType;
+    public final Map<Integer, CommodityCfg> commodities;
+    public final Map<Integer, DailyQuestCfg> dailyQuests;
     public final List<Integer> starterPropIds;
 
     public GameTables(Path projectRoot) {
@@ -73,7 +81,14 @@ public final class GameTables {
         List<Integer> fids = new ArrayList<>();
         for (List<Integer> list : nekoFashions.values()) fids.addAll(list);
         this.allFashionIds = List.copyOf(fids);
-        this.shopItemsByType = loadShopMap();
+        Map<Integer, CommodityCfg> commMap = loadCommodities();
+        this.commodities = Collections.unmodifiableMap(commMap);
+        Map<Integer, List<Integer>> shopMap = new LinkedHashMap<>();
+        for (CommodityCfg c : commMap.values()) {
+            shopMap.computeIfAbsent(c.shopId(), k -> new ArrayList<>()).add(c.id());
+        }
+        this.shopItemsByType = Collections.unmodifiableMap(shopMap);
+        this.dailyQuests = Collections.unmodifiableMap(loadDailyQuests());
 
         LinkedHashSet<Integer> props = new LinkedHashSet<>();
         props.addAll(loadTableIds("FeedPropsConfig.bytes"));
@@ -159,9 +174,9 @@ public final class GameTables {
         return res;
     }
 
-    private Map<Integer, List<Integer>> loadShopMap() {
+    private Map<Integer, CommodityCfg> loadCommodities() {
         Path path = tableDir.resolve("CommodityConfig.bytes");
-        Map<Integer, List<Integer>> res = new LinkedHashMap<>();
+        Map<Integer, CommodityCfg> res = new LinkedHashMap<>();
         if (!Files.exists(path)) return res;
         try {
             byte[] d = Files.readAllBytes(path);
@@ -176,14 +191,47 @@ public final class GameTables {
                 pos += 4;
                 int rlen = bb.getShort(pos) & 0xFFFF;
                 pos += 2;
-                if (rlen >= 8) {
-                    int shopType = bb.getInt(pos + 4);
-                    res.computeIfAbsent(shopType, k -> new ArrayList<>()).add(rid);
-                }
+                // 0=sortid,1=shopid,2=propid,3=sellnum,4=assettype,5=sellprice,...,11=isdiscount,12=discountprice
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 13);
+                int shopId = v[1];
+                int propId = v[2];
+                int sellNum = v[3] > 0 ? v[3] : 1;
+                int assetType = v[4] > 0 ? v[4] : 1;
+                int price = (v[11] != 0 && v[12] > 0) ? v[12] : Math.max(0, v[5]);
+                res.put(rid, new CommodityCfg(rid, shopId, propId, sellNum, assetType, price));
                 pos += rlen;
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load CommodityConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, DailyQuestCfg> loadDailyQuests() {
+        Path path = tableDir.resolve("DailyQuestConfig.bytes");
+        Map<Integer, DailyQuestCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                // 0=id,1=name,2=desc,3=icon,4=type,5=target,6=targetvalue,7=operation,8=sortindex,9=unlockcond,
+                // 10=rt1,11=rp1,12=rc1,13=rt2,14=rp2,15=rc2
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 16);
+                res.put(rid, new DailyQuestCfg(rid, v[4], v[5], v[6] > 0 ? v[6] : 1,
+                        v[10], v[11], v[12], v[13], v[14], v[15]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load DailyQuestConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

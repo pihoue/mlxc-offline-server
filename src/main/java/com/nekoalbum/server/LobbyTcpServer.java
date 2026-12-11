@@ -449,9 +449,16 @@ public final class LobbyTcpServer {
                     int iid = itf.getInt(1, 6001), inum = Math.max(1, itf.getInt(2, 1));
                     totalBought += inum;
                     save.incrementCounterMap("shop_bought", String.valueOf(iid), inum, 0);
-                    save.addAssetDelta(1, -10L * inum);
+                    GameTables.CommodityCfg c = tables.commodities.get(iid);
+                    if (c != null) {
+                        if (c.sellPrice() > 0) save.addAssetDelta(c.assetType(), -(long) c.sellPrice() * inum);
+                        int addCnt = c.sellNum() * inum;
+                        grantReward(save, rsp, 3, 3, c.propId(), addCnt);
+                    } else {
+                        save.addAssetDelta(1, -10L * inum);
+                        grantReward(save, rsp, 3, 3, iid, inum);
+                    }
                     rsp.writeMsg(2, ProtoWire.writer().writeInt(1, iid).writeInt(2, 99));
-                    rsp.writeBytes(3, builders.buildRewardData(1, 1, inum));
                 }
                 sendPacket(out, 3214, rsp.toByteArray(), seqId);
                 if (totalBought > 0) {
@@ -485,10 +492,15 @@ public final class LobbyTcpServer {
             case 3817 -> { // NK_SPECIAL_SHOP_REQ
                 int iid = f.getInt(1, 6001), inum = Math.max(1, f.getInt(2, 1));
                 ProtoWire.Writer good = ProtoWire.writer().writeInt(1, iid).writeInt(2, 99).writeInt(3, 86400);
-                byte[] rsp = ProtoWire.writer()
-                        .writeInt(1, 0).writeMsg(2, good).writeBytes(3, builders.buildRewardData(1, 1, inum))
-                        .toByteArray();
-                sendPacket(out, 3818, rsp, seqId);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeMsg(2, good);
+                GameTables.CommodityCfg c = tables.commodities.get(iid);
+                if (c != null) {
+                    if (c.sellPrice() > 0) save.addAssetDelta(c.assetType(), -(long) c.sellPrice() * inum);
+                    grantReward(save, rsp, 3, 3, c.propId(), c.sellNum() * inum);
+                } else {
+                    grantReward(save, rsp, 3, 3, iid, inum);
+                }
+                sendPacket(out, 3818, rsp.toByteArray(), seqId);
                 advanceEntrustByType(out, save, 4, 0, inum); // EQT_STORE_BUY
             }
 
@@ -665,18 +677,33 @@ public final class LobbyTcpServer {
             case 3303 -> sendPacket(out, 3304, ProtoWire.writer().writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1)).toByteArray(), seqId);
             case 3305 -> sendPacket(out, 3306, ProtoWire.resultOkSint(), seqId);
             case 3307 -> { // NK_RECEIVE_MAIL_ATTACHMENT_REQ
-                byte[] rsp = ProtoWire.writer()
-                        .writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1))
-                        .writeBytes(3, builders.buildRewardData(1, 1, 500)).writeSint(4, 0).toByteArray();
-                sendPacket(out, 3308, rsp, seqId);
+                ProtoWire.Writer rsp = ProtoWire.writer()
+                        .writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1));
+                grantReward(save, rsp, 3, 1, 1, 500);
+                rsp.writeSint(4, 0);
+                sendPacket(out, 3308, rsp.toByteArray(), seqId);
             }
             case 3309 -> sendPacket(out, 3310, ProtoWire.writer().writeSint(1, f.getSint(1, 1)).writeSint(2, 0).toByteArray(), seqId);
             case 3313 -> sendPacket(out, 3314, ProtoWire.resultOkInt(), seqId);
             case 3315 -> sendPacket(out, 3316, ProtoWire.resultOkInt(), seqId);
             case 3317 -> sendPacket(out, 3318, ProtoWire.resultOkInt(), seqId);
             case 3319 -> sendPacket(out, 3320, ProtoWire.resultOkInt(), seqId);
-            case 3135 -> sendPacket(out, 3136, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
-            case 3139 -> sendPacket(out, 3140, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId);
+            case 3135 -> { // PLAYER_SIGN_IN_REQ
+                int day = Math.max(1, f.getInt(1, 1));
+                save.addUniqueInt("sign_in_days", day);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                grantReward(save, rsp, 2, 1, 1, 500);
+                grantReward(save, rsp, 2, 2, 2, 50);
+                sendPacket(out, 3136, rsp.toByteArray(), seqId);
+            }
+            case 3139 -> { // NK_CUMULATIVE_SIGN_IN_REQ
+                int day = Math.max(1, f.getInt(1, 1));
+                save.addUniqueInt("cumulative_sign_in_days", day);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                grantReward(save, rsp, 2, 1, 1, 1000);
+                grantReward(save, rsp, 2, 2, 2, 100);
+                sendPacket(out, 3140, rsp.toByteArray(), seqId);
+            }
             case 4243 -> sendPacket(out, 4244, ProtoWire.resultOkInt(), seqId);
             case 4273 -> sendPacket(out, 4274, ProtoWire.resultOkInt(), seqId);
             case 3079 -> sendPacket(out, 3080, ProtoWire.writer().writeSint(1, 0).writeInt(2, 0).toByteArray(), seqId);
@@ -715,9 +742,9 @@ public final class LobbyTcpServer {
             }
             case 60005 -> { // NK_ACTIVITY_PULL_VERSION_REQ
                 String key = f.getString(1, "");
-                sendPacket(out, 60006, ProtoWire.writer().writeSint(1, 0).writeInt(2, 1).writeString(3, key).writeString(4, "").toByteArray(), seqId);
+                sendPacket(out, 60006, ProtoWire.writer().writeSint(1, 0).writeInt(2, 2).writeString(3, key).writeString(4, "").toByteArray(), seqId);
             }
-            case 60007 -> sendPacket(out, 60008, ProtoWire.writer().writeSint(1, 0).writeInt(2, 1).writeBytes(3, new byte[0]).toByteArray(), seqId);
+            case 60007 -> sendPacket(out, 60008, ProtoWire.writer().writeSint(1, 0).writeInt(2, 2).toByteArray(), seqId); // omit data so DynamicActivityManager cleanly initializes without empty AB error
             case 62107 -> sendPacket(out, 62108, ProtoWire.writer().writeInt(1, f.getInt(1, 1001)).toByteArray(), seqId);
 
             // ---------- Liuli Grocery Shop Events, Suit-Up, Quests, Treasures & Work/Employ ----------
@@ -761,8 +788,37 @@ public final class LobbyTcpServer {
             case 3257 -> sendPacket(out, 3258, ProtoWire.writer().writeInt(6, 0).toByteArray(), seqId); // NK_ASK_GET_WORK_EARN_RSP (result=6)
             case 3261 -> sendPacket(out, 3262, ProtoWire.resultOkInt(), seqId); // NK_EMPLOY_WORK
             case 3263 -> sendPacket(out, 3264, ProtoWire.resultOkInt(), seqId); // NK_UNLOCK_EMPLOY
-            case 3501 -> sendPacket(out, 3502, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // NK_QUEST_RECEIVE_REWARD_RSP (result=2)
-            case 3505 -> sendPacket(out, 3506, ProtoWire.resultOkInt(), seqId); // NK_QUEST_RECEIVE_ALL_REWARD
+            case 3501 -> { // NK_QUEST_RECEIVE_REWARD_REQ (result=2)
+                int qid = f.getInt(1, 0);
+                save.setCounterMap("daily_quest_rewarded", String.valueOf(qid), 1);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, qid).writeSint(2, 0);
+                GameTables.DailyQuestCfg dq = tables.dailyQuests.get(qid);
+                if (dq != null && (dq.rc1() > 0 || dq.rc2() > 0)) {
+                    grantReward(save, rsp, 3, dq.rt1(), dq.rp1(), dq.rc1());
+                    grantReward(save, rsp, 3, dq.rt2(), dq.rp2(), dq.rc2());
+                } else {
+                    grantReward(save, rsp, 3, 1, 1, 500);
+                }
+                sendPacket(out, 3502, rsp.toByteArray(), seqId);
+            }
+            case 3505 -> { // NK_QUEST_RECEIVE_ALL_REWARD_REQ
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
+                    String qk = String.valueOf(dq.id());
+                    if (save.getCounterMap("daily_quest_rewarded", qk, 0) == 0) {
+                        save.setCounterMap("daily_quest_rewarded", qk, 1);
+                        ProtoWire.Writer item = ProtoWire.writer().writeInt(1, dq.id());
+                        if (dq.rc1() > 0 || dq.rc2() > 0) {
+                            grantReward(save, item, 2, dq.rt1(), dq.rp1(), dq.rc1());
+                            grantReward(save, item, 2, dq.rt2(), dq.rp2(), dq.rc2());
+                        } else {
+                            grantReward(save, item, 2, 1, 1, 500);
+                        }
+                        rsp.writeMsg(2, item);
+                    }
+                }
+                sendPacket(out, 3506, rsp.toByteArray(), seqId);
+            }
             case 62001 -> sendPacket(out, 62002, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // TREASURE_UPDATE_RSP (result=2)
             case 62003 -> sendPacket(out, 62004, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId); // TREASURE_ACTIVE_RSP (result=2)
             case 62005 -> sendPacket(out, 62006, ProtoWire.resultOkInt(), seqId); // GET_VIP_TREASURE
@@ -842,8 +898,8 @@ public final class LobbyTcpServer {
                 for (byte[] up : updatedProps) {
                     rsp.writeBytes(4, up);
                 }
-                rsp.writeInt(5, favor)
-                        .writeBytes(6, builders.buildRewardData(1, 1, 200));
+                rsp.writeInt(5, favor);
+                grantReward(save, rsp, 6, 1, 1, 200);
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
                 System.out.printf("[TCP-LOBBY] SEND cmd=%d (FAVOR_GIFT_RSP) uid=%d delta=%d finalFavor=%d propsUpdated=%d%n",
                         cmdId + 1, uid, totalDeltaFavor, favor, updatedProps.size());
@@ -951,9 +1007,20 @@ public final class LobbyTcpServer {
             case 4241 -> sendPacket(out, 4242, ProtoWire.writer().writeInt(1, 0).writeInt(2, 0).writeInt(4, 0).writeInt(5, f.getInt(1, 0)).toByteArray(), seqId);
             case 55001 -> sendPacket(out, 55002, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 2, 100)).toByteArray(), seqId); // LOBBY_EXCHANGE_REDEEM_CODE
             case 60001 -> sendPacket(out, 60002, ProtoWire.resultOkSint(), seqId); // NK_ACTIVITY_INFO
-            case 60003 -> sendPacket(out, 60004, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // NK_ACTIVITY_RECEIVE_REWARD
+            case 60003 -> { // NK_ACTIVITY_RECEIVE_REWARD
+                int actId = f.getInt(1, 0);
+                int idx = f.getInt(2, 0);
+                save.setCounterMap("activity_claimed", actId + "_" + idx, 1);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                grantReward(save, rsp, 2, 1, 1, 500);
+                sendPacket(out, 60004, rsp.toByteArray(), seqId);
+            }
             case 61001, 61005, 61007, 61009, 61013 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkSint(), seqId); // MONTH_CARD / MALL
-            case 61003 -> sendPacket(out, 61004, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 2, 100)).toByteArray(), seqId);
+            case 61003 -> {
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                grantReward(save, rsp, 2, 2, 2, 100);
+                sendPacket(out, 61004, rsp.toByteArray(), seqId);
+            }
 
             // ---------- Extended Plots, Tutorials, Arena & Rankings ----------
             case 3107 -> sendPacket(out, 3108, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1001)).writeInt(3, f.getInt(2, 1)).writeInt(4, 0).writeInt(5, 20).toByteArray(), seqId); // NK_PLOT_FETCH
@@ -1008,8 +1075,12 @@ public final class LobbyTcpServer {
     }
 
     private void grantEntrustReward(LocalSave save, ProtoWire.Writer rsp, int rt, int rp, int rc) {
+        grantReward(save, rsp, 3, rt, rp, rc);
+    }
+
+    private void grantReward(LocalSave save, ProtoWire.Writer rsp, int fieldNum, int rt, int rp, int rc) {
         if (rt <= 0 || rc <= 0) return;
-        rsp.writeBytes(3, builders.buildRewardData(rt, rp, rc));
+        rsp.writeBytes(fieldNum, builders.buildRewardData(rt, rp, rc));
         if (rt == 1) { // AT_COIN
             save.addAssetDelta(1, rc);
         } else if (rt == 2) { // AT_DIAMOND
@@ -1018,6 +1089,8 @@ public final class LobbyTcpServer {
             int defaultPropCount = save.isFullTest() ? 99 : 5;
             int cur = save.getPropCount(rp, defaultPropCount);
             save.setCounterMap("backpack", String.valueOf(rp), cur + rc);
+        } else if (rt > 0 && rp > 0 && rt < 30 && rt != 18) {
+            save.addAssetDelta(rt, rc);
         }
     }
 
