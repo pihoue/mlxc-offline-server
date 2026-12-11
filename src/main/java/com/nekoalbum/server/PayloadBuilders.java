@@ -146,6 +146,29 @@ public final class PayloadBuilders {
         return ProtoWire.writer().writeMsg(1, datas).toByteArray();
     }
 
+    public byte[] buildBackpack(LocalSave save) {
+        ProtoWire.Writer backpack = ProtoWire.writer();
+        int defaultPropCount = save.isFullTest() ? 99 : 5;
+        for (int pid : tables.starterPropIds) {
+            int cnt = save.getPropCount(pid, defaultPropCount);
+            if (cnt > 0) {
+                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
+            }
+        }
+        return backpack.toByteArray();
+    }
+
+    /**
+     * Builds cmd=2001 (NK_PLAYER_BACKPACK_DATA_SYNC) which must be pushed BEFORE cmd=20002
+     * so CmdLobbyLogin.lua picks up BackpackMgrIns:GetBackpackLoginData().
+     */
+    public byte[] buildBackpackDataSync(long accountId, LocalSave save) {
+        return ProtoWire.writer()
+                .writeInt(1, accountId)
+                .writeBytes(2, buildBackpack(save))
+                .toByteArray();
+    }
+
     public byte[] buildPlayerInfo(long accountId, LocalSave save) {
         long now = System.currentTimeMillis() / 1000L;
         long zeroTime = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
@@ -165,14 +188,7 @@ public final class PayloadBuilders {
         }
         nekommData.writeInt(2, 0).writeInt(4, 1).writeInt(5, 0);
 
-        ProtoWire.Writer backpack = ProtoWire.writer();
-        int defaultPropCount = save.isFullTest() ? 99 : 5;
-        for (int pid : tables.starterPropIds) {
-            int cnt = save.getPropCount(pid, defaultPropCount);
-            if (cnt > 0) {
-                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
-            }
-        }
+        byte[] backpackBytes = buildBackpack(save);
 
         ProtoWire.Writer limitNums = ProtoWire.writer()
                 .writeInt(1, 100)
@@ -235,7 +251,7 @@ public final class PayloadBuilders {
         }
 
         player.writeMsg(9, nekommData)
-                .writeMsg(10, backpack)
+                .writeBytes(10, backpackBytes)
                 .writeMsg(11, limitNums)
                 .writeBytes(12, new byte[0])
                 .writeMsg(14, plotComp)

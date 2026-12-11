@@ -125,13 +125,15 @@ public final class LobbyTcpServer {
                 sessionAcc[0] = accNum;
                 save = accounts.getSave(accNum);
                 boolean firstLogin = !save.getBoolean("role_created", true);
+                byte[] backpackSync = builders.buildBackpackDataSync(accNum, save);
+                sendPacket(out, 2001, backpackSync, 0);
                 byte[] rsp = builders.buildLobbyLoginRsp(accNum, save);
                 sendPacket(out, 20002, rsp, seqId);
                 if (firstLogin) {
                     save.put("role_created", true);
                 }
-                System.out.printf("[TCP-LOBBY] SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d template=%s firstLogin=%s plotRoute=%d len=%d%n",
-                        accNum, save.getTemplate(), firstLogin, save.getInt("plot_route", 999), rsp.length);
+                System.out.printf("[TCP-LOBBY] PUSH cmd=2001 (NK_PLAYER_BACKPACK_DATA_SYNC) len=%d | SEND cmd=20002 (LOBBY_LOGIN_RSP) account=%d template=%s firstLogin=%s plotRoute=%d len=%d%n",
+                        backpackSync.length, accNum, save.getTemplate(), firstLogin, save.getInt("plot_route", 999), rsp.length);
 
                 byte[] unlockRsp = builders.buildUnlockFunctionListRsp(save);
                 sendPacket(out, 50008, unlockRsp, 0);
@@ -705,21 +707,40 @@ public final class LobbyTcpServer {
                 long uid = f.getLong(1, 1014001L);
                 if (uid <= 0) uid = 1014001L;
                 int defaultCnt = save.isFullTest() ? 99 : 5;
-                int count = (cmdId == 3047) ? Math.max(1, f.getInt(3, 1)) : 1;
-                int deltaFavor = 50 * count;
-                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), deltaFavor, 100);
-                ProtoWire.Writer rsp = ProtoWire.writer()
-                        .writeInt(1, 0).writeInt(2, uid).writeInt(3, deltaFavor);
+                int totalDeltaFavor = 0;
+                List<byte[]> updatedProps = new ArrayList<>();
                 if (cmdId == 3047) {
                     long propUid = f.getLong(2, 0);
+                    int count = Math.max(1, f.getInt(3, 1));
+                    totalDeltaFavor = 50 * count;
                     if (propUid > 0) {
                         int remain = save.consumeProp((int) propUid, count, defaultCnt);
-                        rsp.writeMsg(4, ProtoWire.writer().writeInt(1, propUid).writeInt(2, propUid).writeInt(3, remain));
+                        updatedProps.add(ProtoWire.writer().writeInt(1, propUid).writeInt(2, propUid).writeInt(3, remain).toByteArray());
                     }
+                } else {
+                    for (byte[] rawGift : f.getBytesList(2)) {
+                        ProtoWire.DecodedFields gf = ProtoWire.decode(rawGift);
+                        long propUid = gf.getLong(1, 0);
+                        int count = Math.max(1, gf.getInt(2, 1));
+                        totalDeltaFavor += 50 * count;
+                        if (propUid > 0) {
+                            int remain = save.consumeProp((int) propUid, count, defaultCnt);
+                            updatedProps.add(ProtoWire.writer().writeInt(1, propUid).writeInt(2, propUid).writeInt(3, remain).toByteArray());
+                        }
+                    }
+                    if (totalDeltaFavor == 0) totalDeltaFavor = 50;
+                }
+                int favor = save.incrementCounterMap("neko_favor", String.valueOf(uid), totalDeltaFavor, 100);
+                ProtoWire.Writer rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeInt(2, uid).writeInt(3, totalDeltaFavor);
+                for (byte[] up : updatedProps) {
+                    rsp.writeBytes(4, up);
                 }
                 rsp.writeInt(5, favor)
                         .writeBytes(6, builders.buildRewardData(1, 1, 200));
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=%d (FAVOR_GIFT_RSP) uid=%d delta=%d finalFavor=%d propsUpdated=%d%n",
+                        cmdId + 1, uid, totalDeltaFavor, favor, updatedProps.size());
             }
             case 3191 -> sendPacket(out, 3192, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getLong(1, 100001L)).writeInt(3, f.getLong(2, 0)).toByteArray(), seqId); // NK_CLICK_BUBBLE
             case 3195 -> sendPacket(out, 3196, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1001)).writeInt(3, f.getInt(2, 0)).writeInt(4, 5).writeInt(5, 0).toByteArray(), seqId); // NK_FASHION_UPGRADE
