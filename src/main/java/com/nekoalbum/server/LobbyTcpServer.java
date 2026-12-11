@@ -277,7 +277,10 @@ public final class LobbyTcpServer {
             }
 
             // ---------- Items, Gashapon & Shops ----------
-            case 3193 -> sendPacket(out, 3194, ProtoWire.resultOkInt(), seqId); // NK_ITEM_USE_REQ
+            case 3193 -> { // NK_ITEM_USE_REQ
+                save.addAssetDelta(1, 100);
+                sendPacket(out, 3194, ProtoWire.resultOkInt(), seqId);
+            }
             case 3211 -> { // NK_GET_SHOP_REQ
                 int shopType = f.getInt(1, 1);
                 List<Integer> items = tables.shopItemsByType.getOrDefault(shopType, List.of(6001, 6002, 6003, 6004));
@@ -293,6 +296,8 @@ public final class LobbyTcpServer {
                 for (byte[] raw : f.getBytesList(1)) {
                     ProtoWire.DecodedFields itf = ProtoWire.decode(raw);
                     int iid = itf.getInt(1, 6001), inum = Math.max(1, itf.getInt(2, 1));
+                    save.incrementCounterMap("shop_bought", String.valueOf(iid), inum, 0);
+                    save.addAssetDelta(1, -10L * inum);
                     rsp.writeMsg(2, ProtoWire.writer().writeInt(1, iid).writeInt(2, 99));
                     rsp.writeBytes(3, builders.buildRewardData(1, 1, inum));
                 }
@@ -751,6 +756,35 @@ public final class LobbyTcpServer {
             case 60003 -> sendPacket(out, 60004, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // NK_ACTIVITY_RECEIVE_REWARD
             case 61001, 61005, 61007, 61009, 61013 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkSint(), seqId); // MONTH_CARD / MALL
             case 61003 -> sendPacket(out, 61004, ProtoWire.writer().writeSint(1, 0).writeBytes(2, builders.buildRewardData(1, 2, 100)).toByteArray(), seqId);
+
+            // ---------- Extended Plots, Tutorials, Arena & Rankings ----------
+            case 3107 -> sendPacket(out, 3108, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1001)).writeInt(3, f.getInt(2, 1)).writeInt(4, 0).writeInt(5, 20).toByteArray(), seqId); // NK_PLOT_FETCH
+            case 3109 -> sendPacket(out, 3110, ProtoWire.writer().writeSint(1, 0).toByteArray(), seqId); // NK_PLOT_LOAD_SESSION
+            case 3123 -> sendPacket(out, 3124, ProtoWire.resultOkSint(), seqId); // NK_TARGET_PLOT_FETCH_DATA
+            case 3133, 3137 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // TUTORIAL_COMPLETED / SKIP
+            case 3151, 3153, 3155, 3157 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ARENA_INFO / REFRESH
+            case 3401, 3405 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeInt(3, 0).writeInt(4, 0).writeInt(8, 1).toByteArray(), seqId); // RANK / WORLD_TOUR_RANK
+            case 3403 -> sendPacket(out, 3404, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeInt(7, 1).toByteArray(), seqId); // DANCE_RANK
+            case 3407 -> sendPacket(out, 3408, ProtoWire.writer().writeSint(1, 0).writeSint(2, 1).writeSint(3, 1).writeSint(4, 1).writeSint(5, 1).toByteArray(), seqId); // SEASON_SEGMENT
+
+            // ---------- Fleet Activity (4301..4314) & Misc Economy / Photos / Color Eggs ----------
+            case 4301 -> sendPacket(out, 4302, ProtoWire.writer().writeInt(1, 0).writeInt(2, 1000).writeInt(3, f.getInt(1, 1001)).writeInt(4, 1).writeBytes(5, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // FLEET_ENERGY_CHARGE
+            case 4303, 4307 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // FLEET_QUEST / FINAL_ORDER
+            case 4305 -> sendPacket(out, 4306, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).writeInt(3, f.getInt(1, 1)).toByteArray(), seqId); // FLEET_ORDER_REWARD
+            case 4309 -> sendPacket(out, 4310, ProtoWire.resultOkInt(), seqId); // FLEET_POP_RANK
+            case 4311 -> sendPacket(out, 4312, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(3, f.getInt(2, 1)).toByteArray(), seqId); // FLEET_QUESTION
+            case 4313 -> sendPacket(out, 4314, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 300)).writeInt(3, f.getInt(1, 1)).toByteArray(), seqId); // FLEET_QUESTION_REWARD
+            case 3215, 3217, 3219, 3223 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ZERO_REFRESH / ADD_PHOTO / UNLOCK / EXCHANGE_ASSET
+            case 3221 -> { // NK_WORSHIP_PRODUCT_SELL_REQ
+                save.addAssetDelta(1, 500);
+                sendPacket(out, 3222, ProtoWire.writer().writeInt(1, 0).writeInt(2, 500).toByteArray(), seqId);
+            }
+            case 4021, 4023 -> sendPacket(out, cmdId + 1, ProtoWire.writer().writeSint(1, 0).writeSint(2, f.getSint(1, 1)).writeBytes(3, builders.buildRewardData(1, 1, 200)).toByteArray(), seqId); // COLOR_EGG_REWARD
+            case 4101 -> sendPacket(out, 4102, ProtoWire.resultOkSint(), seqId); // NK_YARD_LOGS
+            case 4209 -> sendPacket(out, 4210, ProtoWire.resultOkInt(), seqId); // NK_CREDITS_EXCHANGE
+            case 4279, 4283, 4287 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // PLAYER_PHOTO_INFO / PHOTO_REFINE / NEKO_PRODUCE_PHOTO
+            case 4289 -> sendPacket(out, 4290, ProtoWire.writer().writeInt(1, 0).writeBytes(2, builders.buildRewardData(1, 1, 500)).toByteArray(), seqId); // GET_GIFT_BAG_REWARD
+            case 4291 -> sendPacket(out, 4292, ProtoWire.writer().writeInt(1, 0).writeInt(2, 1).writeInt(3, 0).toByteArray(), seqId); // NK_RETURN_VISIT_GIFT
 
             default -> {
                 int rspId = cmdId + 1;

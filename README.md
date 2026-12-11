@@ -33,11 +33,11 @@
 - `Main.java`：命令行参数解析、配置加载与 HTTP/TCP 三服务生命周期管理
 - `ProtoWire.java`：零依赖 Protobuf Wire 编解码器
 - `JsonMini.java`：轻量 JSON 解析与序列化器
-- `GameTables.java`：解析 `../unpacked/table_data/*.bytes`（21 位猫娘、101 张 CG、2,701 件时装、226 类商店/3,385 商品、256 首曲目、88 个功能开关、240 关 PVE、112 个互动动作、513 种道具）与 `../tools/proto_enums.json`
+- `GameTables.java`：解析 `../unpacked/table_data/*.bytes`（21 位猫娘、101 张 CG、2,701 件时装、226 类商店/3,385 商品、256 首曲目、238 个舞蹈动作、88 个功能开关、240 关 PVE、112 个互动动作、513 种道具）与 `../tools/proto_enums.json`
 - `LocalSave.java`：线程安全本地存档（`local_save.json`，首次启动自动从 `../server/local_save.json` 迁移）
 - `HttpServers.java`：虚拟线程 HTTP 登录/配置与公告服
-- `PayloadBuilders.java`：玩家登录包、猫娘信息、时装、舞蹈动作集构造器
-- `LobbyTcpServer.java`：虚拟线程 TCP 大厅服务，已覆盖 **160+ 对显式协议**（含全部非 field-1 `result` 协议）与 `*_REQ -> *_RSP` 安全兜底
+- `PayloadBuilders.java`：玩家登录包、`1999` 同步包、猫娘信息（含舞蹈动作集与形态品质）、时装、舞蹈动作构造器
+- `LobbyTcpServer.java`：虚拟线程 TCP 大厅服务，已覆盖 **195+ 对显式协议**（含全部非 field-1 `result` 协议）与 `*_REQ -> *_RSP` 安全兜底
 
 ## 已支持核心系统
 

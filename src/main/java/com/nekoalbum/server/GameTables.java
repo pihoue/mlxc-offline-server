@@ -22,6 +22,7 @@ public final class GameTables {
     public final List<Integer> allFunctionIds;
     public final List<Integer> allPveLevelIds;
     public final List<Integer> allActionAppearIds;
+    public final List<Integer> allDanceActionIds;
     public final Map<Integer, List<Integer>> nekoFashions;
     public final List<Integer> allFashionIds;
     public final Map<Integer, List<Integer>> shopItemsByType;
@@ -45,6 +46,8 @@ public final class GameTables {
         this.allPveLevelIds = pve.isEmpty() ? List.of(10101) : List.copyOf(pve);
         List<Integer> appears = loadTableIds("nekoActionAppear.bytes");
         this.allActionAppearIds = appears.isEmpty() ? List.of(101001) : List.copyOf(appears);
+        List<Integer> danceActs = loadTableIds("res_dance_action_config.bytes");
+        this.allDanceActionIds = danceActs.isEmpty() ? List.of(10101, 10102, 10103, 10104) : List.copyOf(danceActs);
         this.nekoFashions = loadFashionMap();
         List<Integer> fids = new ArrayList<>();
         for (List<Integer> list : nekoFashions.values()) fids.addAll(list);

@@ -105,6 +105,17 @@ public final class PayloadBuilders {
                 .writeInt(12, 100)      // hp
                 .writeInt(13, 100)      // motivation
                 .writeInt(14, 0);       // is_injuryed
+        int actCount = Math.min(6, tables.allDanceActionIds.size());
+        for (int i = 0; i < actCount; i++) {
+            w.writeMsg(17, ProtoWire.writer()
+                    .writeInt(1, tables.allDanceActionIds.get(i))
+                    .writeInt(2, 100)
+                    .writeInt(3, 100)); // dance_action_container
+        }
+        List<Integer> nf = tables.nekoFashions.getOrDefault(typeId, List.of());
+        if (!nf.isEmpty()) {
+            w.writeMsg(26, ProtoWire.writer().writeInt(1, nf.get(0)).writeInt(2, 5)); // form_info
+        }
         if (equipFetter > 0) {
             w.writeInt(36, equipFetter);
         }
