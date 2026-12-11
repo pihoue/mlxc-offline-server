@@ -47,6 +47,9 @@ public final class GameTables {
     public final Map<Integer, List<Integer>> shopItemsByType;
     public final Map<Integer, CommodityCfg> commodities;
     public final Map<Integer, DailyQuestCfg> dailyQuests;
+    public final List<Integer> allEmployIds;
+    public final List<Integer> allWorkIds;
+    public final List<Integer> allTreasureIds;
     public final List<Integer> starterPropIds;
 
     public GameTables(Path projectRoot) {
@@ -89,6 +92,11 @@ public final class GameTables {
         }
         this.shopItemsByType = Collections.unmodifiableMap(shopMap);
         this.dailyQuests = Collections.unmodifiableMap(loadDailyQuests());
+        List<Integer> employs = loadTableIds("EmployConfig.bytes");
+        this.allEmployIds = employs.isEmpty() ? List.of(1, 2, 3, 4) : List.copyOf(employs);
+        List<Integer> works = loadTableIds("WorkConfig.bytes");
+        this.allWorkIds = works.isEmpty() ? List.of(101, 102, 103, 104) : List.copyOf(works);
+        this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
 
         LinkedHashSet<Integer> props = new LinkedHashSet<>();
         props.addAll(loadTableIds("FeedPropsConfig.bytes"));

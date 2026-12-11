@@ -227,6 +227,41 @@ public final class PayloadBuilders {
                 .toByteArray();
     }
 
+    public void writeEmployList(LocalSave save, ProtoWire.Writer target, int fieldNum) {
+        for (int i = 0; i < tables.allEmployIds.size(); i++) {
+            int employId = tables.allEmployIds.get(i);
+            int workId = tables.allWorkIds.get(i % tables.allWorkIds.size());
+            int unlocked = save.getCounterMap("employ_unlocked", String.valueOf(employId), i < 2 ? 1 : 0);
+            target.writeMsg(fieldNum, ProtoWire.writer()
+                    .writeInt(1, workId)
+                    .writeInt(2, 200)
+                    .writeInt(3, employId)
+                    .writeInt(4, unlocked));
+        }
+    }
+
+    public byte[] buildWorkInfo(LocalSave save) {
+        int workState = save.getInt("work_state", 0);
+        int workEarn = save.getInt("work_earn", 0);
+        ProtoWire.Writer w = ProtoWire.writer()
+                .writeInt(1, 100)
+                .writeInt(2, 100)
+                .writeInt(3, 0)
+                .writeInt(4, workState)
+                .writeInt(5, 0)
+                .writeInt(6, workEarn);
+        if (workState > 0) {
+            int wid = save.getInt("work_id", tables.allWorkIds.get(0));
+            int eid = save.getInt("work_employ_id", tables.allEmployIds.get(0));
+            w.writeMsg(8, ProtoWire.writer()
+                    .writeInt(1, wid).writeInt(2, 200).writeInt(3, eid).writeInt(4, 1));
+        }
+        w.writeInt(9, 3600).writeInt(10, 5);
+        writeEmployList(save, w, 11);
+        w.writeInt(12, 0);
+        return w.toByteArray();
+    }
+
     public byte[] buildPlayerInfo(long accountId, LocalSave save) {
         long now = System.currentTimeMillis() / 1000L;
         long zeroTime = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toEpochSecond();
@@ -329,6 +364,7 @@ public final class PayloadBuilders {
                 .writeBytes(12, new byte[0])
                 .writeMsg(14, plotComp)
                 .writeMsg(16, dailyQuestsData)
+                .writeBytes(20, buildWorkInfo(save))
                 .writeInt(21, days)
                 .writeMsg(22, prayPower)
                 .writeMsg(23, tutorialData)
@@ -341,6 +377,17 @@ public final class PayloadBuilders {
                 .writeMsg(30, preparePlotNone)
                 .writeInt(32, plotRoute)
                 .writeMsg(36, cumulativeSignIn);
+
+        for (int tid : tables.allTreasureIds) {
+            int active = save.getCounterMap("treasure_active", String.valueOf(tid), 0);
+            int tlv = save.getCounterMap("treasure_level", String.valueOf(tid), active > 0 ? 1 : 0);
+            if (active > 0 || tlv > 0) {
+                player.writeMsg(40, ProtoWire.writer()
+                        .writeSint(1, tid)
+                        .writeSint(2, active)
+                        .writeSint(3, Math.max(1, tlv)));
+            }
+        }
 
         for (int cgId : save.getUnlockedCgIds()) {
             player.writeMsg(46, ProtoWire.writer().writeInt(1, cgId).writeInt(2, 1));
