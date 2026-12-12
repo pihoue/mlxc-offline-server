@@ -58,6 +58,14 @@ public final class GameTables {
 
     public record ColorEggCfg(int id, int coinReward, int propId, int propCount) {}
 
+    public record RefineProduceCfg(int id, int minVal, int maxVal, int dropPkgId) {}
+
+    public record GardenBlockCfg(int id, int rt, int rp, int rc, int cooldownSec) {}
+
+    public record FoodProduceCfg(int id, int shopId, List<CostItem> costs, int durationSec, int dropPkgId) {}
+
+    public record EventRewardCfg(int id, CostItem br1, CostItem br2, CostItem br3) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -103,6 +111,11 @@ public final class GameTables {
     public final Map<Integer, Integer> monthCardDailyDropPkg;
     public final Map<Integer, Integer> travelTimesDropPkg;
     public final Map<Integer, Integer> worldTourDropPkg;
+    public final List<RefineProduceCfg> refineProduces;
+    public final Map<Integer, Integer> refinePropValues;
+    public final Map<Integer, GardenBlockCfg> gardenBlocks;
+    public final Map<Integer, FoodProduceCfg> foodProduces;
+    public final Map<Integer, EventRewardCfg> eventRewards;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -181,6 +194,11 @@ public final class GameTables {
         this.monthCardDailyDropPkg = Collections.unmodifiableMap(loadIdToIntCol("MonthCard.bytes", 6, 8));
         this.travelTimesDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelTimesRewardsConfig.bytes", 15, 18));
         this.worldTourDropPkg = Collections.unmodifiableMap(loadIdToIntCol("WorldTourLocalConfig.bytes", 15, 18));
+        this.refineProduces = List.copyOf(loadRefineProduces());
+        this.refinePropValues = Collections.unmodifiableMap(loadIdToIntCol("RefinePropsValueConfig.bytes", 3, 8));
+        this.gardenBlocks = Collections.unmodifiableMap(loadGardenBlocks());
+        this.foodProduces = Collections.unmodifiableMap(loadFoodProduces());
+        this.eventRewards = Collections.unmodifiableMap(loadEventRewards());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -1166,6 +1184,133 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load " + filename + ": " + ex.getMessage());
+        }
+        return res;
+    }
+
+    public int findRefineDropPkg(int totalVal) {
+        if (refineProduces.isEmpty()) return 500001;
+        int val = Math.max(1, totalVal);
+        for (RefineProduceCfg cfg : refineProduces) {
+            if (val >= cfg.minVal() && val <= cfg.maxVal()) return cfg.dropPkgId();
+        }
+        return refineProduces.get(refineProduces.size() - 1).dropPkgId();
+    }
+
+    private List<RefineProduceCfg> loadRefineProduces() {
+        Path path = tableDir.resolve("RefineProduceConfig.bytes");
+        List<RefineProduceCfg> res = new ArrayList<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 6);
+                if (v[3] > 0) res.add(new RefineProduceCfg(rid, v[1], v[2], v[3]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load RefineProduceConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, GardenBlockCfg> loadGardenBlocks() {
+        Path path = tableDir.resolve("SecretGardenConfig.bytes");
+        Map<Integer, GardenBlockCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 10);
+                int rt = v[2] > 0 ? v[2] : 3;
+                int rp = v[3] > 0 ? v[3] : 300001;
+                int rc = v[4] > 0 ? v[4] : 1;
+                int cd = v[9] > 0 ? v[9] : 2700;
+                res.put(rid, new GardenBlockCfg(rid, rt, rp, rc, cd));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load SecretGardenConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, FoodProduceCfg> loadFoodProduces() {
+        Path path = tableDir.resolve("FoodWorkShopProduce.bytes");
+        Map<Integer, FoodProduceCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 20);
+                List<CostItem> costs = new ArrayList<>(4);
+                for (int k : new int[]{5, 8, 11, 14}) {
+                    if (v[k] > 0 && v[k + 2] > 0) {
+                        costs.add(new CostItem(v[k], v[k + 1] > 0 ? v[k + 1] : v[k], v[k + 2]));
+                    }
+                }
+                int dur = v[18] > 0 ? v[18] : 120;
+                res.put(rid, new FoodProduceCfg(rid, v[1], List.copyOf(costs), dur, v[19]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load FoodWorkShopProduce.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, EventRewardCfg> loadEventRewards() {
+        Path path = tableDir.resolve("EventAllocationConfig.bytes");
+        Map<Integer, EventRewardCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                CostItem br1 = v[9] > 0 && v[11] > 0 ? new CostItem(v[9], v[10] > 0 ? v[10] : v[9], v[11]) : null;
+                CostItem br2 = v[15] > 0 && v[17] > 0 ? new CostItem(v[15], v[16] > 0 ? v[16] : v[15], v[17]) : null;
+                CostItem br3 = v[21] > 0 && v[23] > 0 ? new CostItem(v[21], v[22] > 0 ? v[22] : v[21], v[23]) : null;
+                res.put(rid, new EventRewardCfg(rid, br1, br2, br3));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load EventAllocationConfig.bytes: " + ex.getMessage());
         }
         return res;
     }
