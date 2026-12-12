@@ -66,6 +66,8 @@ public final class GameTables {
 
     public record EventRewardCfg(int id, CostItem br1, CostItem br2, CostItem br3) {}
 
+    public record AlchemyRecipeCfg(int recipeId, int type, int dropPkgId, int outRt, int outRp, int outRc) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -116,6 +118,9 @@ public final class GameTables {
     public final Map<Integer, GardenBlockCfg> gardenBlocks;
     public final Map<Integer, FoodProduceCfg> foodProduces;
     public final Map<Integer, EventRewardCfg> eventRewards;
+    public final Map<Integer, CostItem> danceRefreshCosts;
+    public final Map<Integer, AlchemyRecipeCfg> alchemyRecipes;
+    public final Map<Integer, Integer> creditRewardDropPkg;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -199,6 +204,9 @@ public final class GameTables {
         this.gardenBlocks = Collections.unmodifiableMap(loadGardenBlocks());
         this.foodProduces = Collections.unmodifiableMap(loadFoodProduces());
         this.eventRewards = Collections.unmodifiableMap(loadEventRewards());
+        this.danceRefreshCosts = Collections.unmodifiableMap(loadDanceRefreshCosts());
+        this.alchemyRecipes = Collections.unmodifiableMap(loadAlchemyRecipes());
+        this.creditRewardDropPkg = Collections.unmodifiableMap(loadIdToIntCol("CreditReward.bytes", 3, 6));
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -1311,6 +1319,60 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load EventAllocationConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, CostItem> loadDanceRefreshCosts() {
+        Path path = tableDir.resolve("DanceClassRefreshConfig.bytes");
+        Map<Integer, CostItem> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 4);
+                int at = v[1] > 0 ? v[1] : 2;
+                if (v[2] > 0) res.put(rid, new CostItem(at, at, v[2]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load DanceClassRefreshConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, AlchemyRecipeCfg> loadAlchemyRecipes() {
+        Path path = tableDir.resolve("AlchemyConfig.bytes");
+        Map<Integer, AlchemyRecipeCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 16);
+                int recipeId = v[1] > 0 ? v[1] : rid;
+                res.put(recipeId, new AlchemyRecipeCfg(recipeId, v[3], v[9], v[11], v[12], v[13]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load AlchemyConfig.bytes: " + ex.getMessage());
         }
         return res;
     }
