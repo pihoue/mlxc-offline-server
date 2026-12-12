@@ -68,7 +68,7 @@ public final class LocalSave {
             d.put("unlocked_cgs", new ArrayList<>());
             assets.put("1", 1000L);   // AT_COIN
             assets.put("2", 100L);    // AT_DIAMOND
-            assets.put("4", 100L);    // AT_STEP
+            assets.put("4", 0L);      // AT_STEP (fresh start = 0)
             assets.put("11", 10L);    // AT_CREDITS_GASHPON
             assets.put("12", 10L);    // AT_CREDITS_BELL
             assets.put("15", 10L);    // AT_GIFT

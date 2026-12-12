@@ -152,9 +152,10 @@ public final class PayloadBuilders {
             }
         }
         int maxMot = tables.commonInt("NEKO_MOTIVATION_MAX_VALUE", 200);
+        int curMot = save.getCounterMap("neko_motivation", String.valueOf(uid), maxMot);
         w.writeInt(11, maxHp)           // max_hp (NEKO_BORN_HP_LIMIT=1000)
                 .writeInt(12, curHp)    // hp (real time-recovered)
-                .writeInt(13, maxMot)   // motivation (NEKO_MOTIVATION_MAX_VALUE=200)
+                .writeInt(13, curMot)   // motivation (persisted, max NEKO_MOTIVATION_MAX_VALUE=200)
                 .writeInt(14, 0);       // is_injuryed
         int actCount = Math.min(6, tables.allDanceActionIds.size());
         int defActLv = save.isFullTest() ? 100 : 1;
