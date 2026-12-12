@@ -25,7 +25,7 @@ public final class GameTables {
 
     public record FunctionUnlockRule(int funcId, int unlockType1, int unlock1Value1) {}
 
-    public record CommodityCfg(int id, int shopId, int propId, int sellNum, int assetType, int sellPrice) {}
+    public record CommodityCfg(int id, int shopId, int propId, int sellNum, int assetType, int sellPrice, int buyLimit) {}
 
     public record DailyQuestCfg(int id, int type, int target, int targetValue,
                                 int rt1, int rp1, int rc1,
@@ -49,6 +49,10 @@ public final class GameTables {
     public record PveLevelCfg(int id, int firstRt1, int firstRp1, int firstRc1,
                               int firstRt2, int firstRp2, int firstRc2,
                               int clearCoin, int dropPropId) {}
+
+    public record HatchLotteryCfg(int id, int assetType, int assetCost, int ticketPropId) {}
+
+    public record ColorEggCfg(int id, int coinReward, int propId, int propCount) {}
 
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
@@ -85,6 +89,10 @@ public final class GameTables {
     public final Map<Integer, List<CostItem>> buildUnlockCosts;
     public final Map<Integer, List<CostItem>> buildScienceCosts;
     public final Map<Integer, PveLevelCfg> pveLevels;
+    public final Map<Integer, HatchLotteryCfg> hatchLotteries;
+    public final Map<Integer, CostItem> shopEventRewards;
+    public final Map<Integer, ColorEggCfg> colorEggs;
+    public final Map<Integer, Integer> travelBaseRevenue;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -153,6 +161,10 @@ public final class GameTables {
         this.buildUnlockCosts = Collections.unmodifiableMap(loadBuildUnlockCosts());
         this.buildScienceCosts = Collections.unmodifiableMap(loadBuildScienceCosts());
         this.pveLevels = Collections.unmodifiableMap(loadPveLevels());
+        this.hatchLotteries = Collections.unmodifiableMap(loadHatchLotteries());
+        this.shopEventRewards = Collections.unmodifiableMap(loadShopEventRewards());
+        this.colorEggs = Collections.unmodifiableMap(loadColorEggs());
+        this.travelBaseRevenue = Collections.unmodifiableMap(loadTravelBaseRevenue());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -259,14 +271,15 @@ public final class GameTables {
                 pos += 4;
                 int rlen = bb.getShort(pos) & 0xFFFF;
                 pos += 2;
-                // 0=sortid,1=shopid,2=propid,3=sellnum,4=assettype,5=sellprice,...,11=isdiscount,12=discountprice
+                // 0=sortid,1=shopid,2=propid,3=sellnum,4=assettype,5=sellprice,...,8=islimit,9=buylimit,11=isdiscount,12=discountprice
                 int[] v = decodeSparseIntRecord(bb, pos, rlen, 13);
                 int shopId = v[1];
                 int propId = v[2];
                 int sellNum = v[3] > 0 ? v[3] : 1;
                 int assetType = v[4] > 0 ? v[4] : 1;
                 int price = (v[11] != 0 && v[12] > 0) ? v[12] : Math.max(0, v[5]);
-                res.put(rid, new CommodityCfg(rid, shopId, propId, sellNum, assetType, price));
+                int buyLimit = (v[8] != 0 && v[9] > 0) ? v[9] : 99;
+                res.put(rid, new CommodityCfg(rid, shopId, propId, sellNum, assetType, price, buyLimit));
                 pos += rlen;
             }
         } catch (Exception ex) {
@@ -915,6 +928,115 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load res_dance_pve_level_config.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, HatchLotteryCfg> loadHatchLotteries() {
+        Path path = tableDir.resolve("HatchLotteryConfig.bytes");
+        Map<Integer, HatchLotteryCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                int assetType = v[21] > 0 ? v[21] : 2;
+                int assetCost = v[22] > 0 ? v[22] : 160;
+                int ticketPropId = v[23] > 0 ? v[23] : 300008;
+                res.put(rid, new HatchLotteryCfg(rid, assetType, assetCost, ticketPropId));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load HatchLotteryConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, CostItem> loadShopEventRewards() {
+        Path path = tableDir.resolve("ShopEventOption.bytes");
+        Map<Integer, CostItem> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 10);
+                int at = v[4] > 0 ? v[4] : 1;
+                int amt = v[5] > 0 ? v[5] : 500;
+                res.put(rid, new CostItem(at, at, amt));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load ShopEventOption.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, ColorEggCfg> loadColorEggs() {
+        Path path = tableDir.resolve("ColorEggConfig.bytes");
+        Map<Integer, ColorEggCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 12);
+                res.put(rid, new ColorEggCfg(rid, Math.max(0, v[4]), Math.max(0, v[9]), Math.max(0, v[8])));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load ColorEggConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, Integer> loadTravelBaseRevenue() {
+        Path path = tableDir.resolve("TravelRevenueConfig.bytes");
+        Map<Integer, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 18);
+                if (v[4] > 0) res.put(rid, v[4]);
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load TravelRevenueConfig.bytes: " + ex.getMessage());
         }
         return res;
     }
