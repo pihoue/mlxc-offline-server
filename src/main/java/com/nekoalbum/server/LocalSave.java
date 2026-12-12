@@ -464,4 +464,70 @@ public final class LocalSave {
         list.add(card);
         save();
     }
+
+    @SuppressWarnings("unchecked")
+    public synchronized List<Map<String, Object>> getOrInitMails() {
+        Object raw = data.get("mails");
+        if (raw instanceof List<?> l) {
+            return (List<Map<String, Object>>) l;
+        }
+        List<Map<String, Object>> mails = new ArrayList<>();
+        Map<String, Object> welcome = new LinkedHashMap<>();
+        welcome.put("mail_id", 1001L);
+        welcome.put("mail_type", 1L);
+        welcome.put("read", 0L);
+        welcome.put("is_award_get", 0L);
+        welcome.put("subject", "欢迎回到猫灵相册");
+        welcome.put("content", "本地离线存档已就绪，祝你在猫灵小镇玩得开心！");
+        welcome.put("reward_type", 1L);
+        welcome.put("reward_param", 1L);
+        welcome.put("reward_count", 500L);
+        welcome.put("timestamp", System.currentTimeMillis() / 1000L);
+        mails.add(welcome);
+        data.put("mails", mails);
+        save();
+        return mails;
+    }
+
+    public synchronized void markMailRead(long mailId) {
+        for (Map<String, Object> m : getOrInitMails()) {
+            if (m.get("mail_id") instanceof Number n && n.longValue() == mailId) {
+                m.put("read", 1L);
+                save();
+                return;
+            }
+        }
+    }
+
+    public synchronized Map<String, Object> claimMailAttachment(long mailId) {
+        for (Map<String, Object> m : getOrInitMails()) {
+            if (m.get("mail_id") instanceof Number n && n.longValue() == mailId) {
+                long claimed = (m.get("is_award_get") instanceof Number c) ? c.longValue() : 0L;
+                if (claimed != 0L) return null;
+                m.put("read", 1L);
+                m.put("is_award_get", 1L);
+                save();
+                return m;
+            }
+        }
+        return null;
+    }
+
+    public synchronized void deleteMail(long mailId) {
+        List<Map<String, Object>> mails = getOrInitMails();
+        if (mails.removeIf(m -> m.get("mail_id") instanceof Number n && n.longValue() == mailId)) {
+            save();
+        }
+    }
+
+    public synchronized void deleteReadMails(long mailType) {
+        List<Map<String, Object>> mails = getOrInitMails();
+        boolean removed = mails.removeIf(m -> {
+            long mt = (m.get("mail_type") instanceof Number t) ? t.longValue() : 1L;
+            long rd = (m.get("read") instanceof Number r) ? r.longValue() : 0L;
+            long cl = (m.get("is_award_get") instanceof Number c) ? c.longValue() : 0L;
+            return (mailType <= 0 || mt == mailType) && rd == 1L && cl == 1L;
+        });
+        if (removed) save();
+    }
 }

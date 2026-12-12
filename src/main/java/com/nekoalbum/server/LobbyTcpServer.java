@@ -210,13 +210,23 @@ public final class LobbyTcpServer {
             case 3001 -> { // NK_CAT_HATCH_REQ
                 int catteryId = (int) f.getSint(1, 0);
                 if (catteryId < 0) catteryId = 0;
-                int catTypeId = save.getCounterMap("cattery_type", String.valueOf(catteryId), 1010);
-                save.setCounterMap("cattery_state", String.valueOf(catteryId), 0); // CS_IDLE
+                String ck = String.valueOf(catteryId);
+                int catTypeId = save.getCounterMap("cattery_type", ck, 1010);
+                long endT = save.getLongCounterMap("cattery_end_time", ck, 0L);
+                if (endT > now) {
+                    // Authentic FastHatchConfig diamond cost: 5 diamonds per 300s remaining
+                    long remain = endT - now;
+                    long diamondCost = ((remain + 299L) / 300L) * 5L;
+                    save.addAssetDelta(2, -diamondCost);
+                }
+                save.setCounterMap("cattery_state", ck, 0); // CS_IDLE
+                save.removeCounterMapKey("cattery_end_time", ck);
+                save.removeCounterMapKey("cattery_duration", ck);
                 save.addUniqueInt("unlocked_nekos", catTypeId);
                 ProtoWire.Writer rsp = ProtoWire.writer()
                         .writeBytes(1, builders.buildPlayerNekomm(save, catTypeId))
                         .writeBytes(2, builders.buildCattery(catteryId, 0, 0, 0, 0));
-                grantReward(save, rsp, 3, 1, 1, 500);
+                grantReward(save, rsp, 3, 1, 1, 200);
                 rsp.writeInt(4, catTypeId);
                 byte[] rspBytes = rsp.toByteArray();
                 sendPacket(out, 3002, rspBytes, seqId);
@@ -227,6 +237,19 @@ public final class LobbyTcpServer {
             case 3003 -> { // NK_CAT_FEED_REQ
                 int catteryId = (int) f.getSint(1, 0);
                 if (catteryId < 0) catteryId = 0;
+                String ck = String.valueOf(catteryId);
+                int defaultCnt = save.isFullTest() ? 99 : 5;
+                int hatchDuration = 2250; // FeedPropsConfig default (37m 30s)
+                for (byte[] rawProp : f.getBytesList(3)) {
+                    ProtoWire.DecodedFields pf = ProtoWire.decode(rawProp);
+                    int pid = pf.getInt(2, pf.getInt(1, 0));
+                    int cnt = Math.max(1, pf.getInt(3, 1));
+                    if (pid > 0) {
+                        save.consumeProp(pid, cnt, defaultCnt);
+                        Integer cfgSec = tables.feedPropHatchSeconds.get(pid);
+                        if (cfgSec != null && cfgSec > 0) hatchDuration = cfgSec;
+                    }
+                }
                 List<Integer> owned = save.getUnlockedNekoTypeIds();
                 int catTypeId = 1010;
                 for (int nid : tables.allNekoTypeIds) {
@@ -238,24 +261,38 @@ public final class LobbyTcpServer {
                 if (owned.contains(catTypeId) && !tables.allNekoTypeIds.isEmpty()) {
                     catTypeId = tables.allNekoTypeIds.get(ThreadLocalRandom.current().nextInt(tables.allNekoTypeIds.size()));
                 }
-                save.setCounterMap("cattery_state", String.valueOf(catteryId), 3); // CS_HATCHED (ready immediately)
-                save.setCounterMap("cattery_type", String.valueOf(catteryId), catTypeId);
+                long endT = now + hatchDuration;
+                save.setCounterMap("cattery_state", ck, 2); // CS_HATCHING (real countdown)
+                save.setCounterMap("cattery_type", ck, catTypeId);
+                save.setLongCounterMap("cattery_end_time", ck, endT);
+                save.setCounterMap("cattery_duration", ck, hatchDuration);
                 byte[] rsp = ProtoWire.writer()
-                        .writeBytes(1, builders.buildCattery(catteryId, 3, catTypeId, now, 5))
+                        .writeBytes(1, builders.buildCattery(catteryId, 2, catTypeId, endT, hatchDuration))
                         .toByteArray();
                 sendPacket(out, 3004, rsp, seqId);
-                System.out.printf("[TCP-LOBBY] SEND cmd=3004 (NK_CAT_FEED_RSP) cattery=%d type=%d state=CS_HATCHED%n", catteryId, catTypeId);
+                System.out.printf("[TCP-LOBBY] SEND cmd=3004 (NK_CAT_FEED_RSP) cattery=%d type=%d state=CS_HATCHING dur=%ds%n", catteryId, catTypeId, hatchDuration);
                 advanceEntrustByType(out, save, 1, 0, 1); // EQT_FEED_CAT
+                advanceDailyQuestByType(save, 7, 1); // DQT_FEED_CAT
             }
             case 3005 -> { // NK_NEKOMM_TRAVEL_REQ
                 long uid = f.getLong(1, 1001001L);
-                long endT = now + 5; // fast offline travel completion
+                int defaultCnt = save.isFullTest() ? 99 : 5;
+                for (byte[] rawProp : f.getBytesList(2)) {
+                    ProtoWire.DecodedFields pf = ProtoWire.decode(rawProp);
+                    int pid = pf.getInt(2, pf.getInt(1, 0));
+                    int cnt = Math.max(1, pf.getInt(3, 1));
+                    if (pid > 0) save.consumeProp(pid, cnt, defaultCnt);
+                }
+                int minTime = tables.commonInt("TRAVEL_MIN_BASIC_TIME", 10440);
+                int maxTime = Math.max(minTime, tables.commonInt("TRAVEL_MAX_BASIC_TIME", 12600));
+                long travelDur = minTime + (maxTime > minTime ? ThreadLocalRandom.current().nextInt(maxTime - minTime + 1) : 0);
+                long endT = now + travelDur;
                 save.setLongCounterMap("neko_travel_end", String.valueOf(uid), endT);
-                save.setLongCounterMap("pending_travel_rewards", String.valueOf(now), uid);
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, uid).writeSint(2, 1).writeInt(3, endT).writeInt(4, endT).writeInt(5, endT)
                         .toByteArray();
                 sendPacket(out, 3006, rsp, seqId);
+                advanceDailyQuestByType(save, 4, 1); // DQT_TRAVAL_PACK
             }
             case 3015 -> { // NK_NEKOMM_TRAVEL_CANCEL_REQ
                 long uid = f.getLong(1, 1001001L);
@@ -284,6 +321,7 @@ public final class LobbyTcpServer {
                 int touchTypeId = (int) (uid > 10000 ? uid / 1000 : uid);
                 advanceEntrustByType(out, save, 19, touchTypeId, 1); // EQT_ADD_MOOD_VALUE
                 advanceEntrustByType(out, save, 9, touchTypeId, 1);  // EQT_NEKO_FAVOR
+                advanceDailyQuestByType(save, 3, 1); // DQT_INTERACT
             }
             case 3233 -> { // NK_ASK_REFRESH_NEKO_HP_REQ
                 long uid = f.getLong(1, 1001001L);
@@ -293,7 +331,10 @@ public final class LobbyTcpServer {
             case 3281 -> { // NK_CLEAR_CATTERY_REQ
                 int catteryId = (int) f.getSint(1, 0);
                 if (catteryId < 0) catteryId = 0;
-                save.setCounterMap("cattery_state", String.valueOf(catteryId), 0);
+                String ck = String.valueOf(catteryId);
+                save.setCounterMap("cattery_state", ck, 0);
+                save.removeCounterMapKey("cattery_end_time", ck);
+                save.removeCounterMapKey("cattery_duration", ck);
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0)
                         .writeBytes(2, builders.buildCattery(catteryId, 0, 0, 0, 0))
@@ -303,9 +344,16 @@ public final class LobbyTcpServer {
             case 3283 -> { // NK_CATTERY_INFO_REQ
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 for (int cid = 0; cid < 4; cid++) {
-                    int st = save.getCounterMap("cattery_state", String.valueOf(cid), 0);
-                    int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", String.valueOf(cid), 1010);
-                    rsp.writeBytes(2, builders.buildCattery(cid, st, tid, st == 0 ? 0 : now, st == 0 ? 0 : 5));
+                    String ck = String.valueOf(cid);
+                    int st = save.getCounterMap("cattery_state", ck, 0);
+                    int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", ck, 1010);
+                    long endT = st == 0 ? 0L : save.getLongCounterMap("cattery_end_time", ck, 0L);
+                    int dur = st == 0 ? 0 : save.getCounterMap("cattery_duration", ck, 2250);
+                    if (st == 2 && endT > 0L && now >= endT) {
+                        st = 3; // CS_HATCHED
+                        save.setCounterMap("cattery_state", ck, 3);
+                    }
+                    rsp.writeBytes(2, builders.buildCattery(cid, st, tid, endT, dur));
                 }
                 sendPacket(out, 3284, rsp.toByteArray(), seqId);
             }
@@ -349,6 +397,7 @@ public final class LobbyTcpServer {
 
             // ---------- Travel Rewards, Route & Postcards ----------
             case 3057 -> { // NK_GET_TRAVEL_REWARD_LIST_REQ
+                settleFinishedTravels(save, now);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
                 Map<String, Long> pending = save.getCounterMapSnapshot("pending_travel_rewards");
                 for (Map.Entry<String, Long> e : pending.entrySet()) {
@@ -724,38 +773,95 @@ public final class LobbyTcpServer {
             // ---------- Mails, Sign-In, Friends, Moments, Album, KV & Activity ----------
             case 3301 -> { // NK_FETCH_MAILS_REQ
                 long mailType = f.getSint(1, 1);
-                byte[] rsp = ProtoWire.writer()
-                        .writeSint(1, mailType).writeInt(2, 0).writeInt(3, 0).writeSint(5, 0).writeInt(6, 0).toByteArray();
-                sendPacket(out, 3302, rsp, seqId);
-            }
-            case 3303 -> sendPacket(out, 3304, ProtoWire.writer().writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1)).toByteArray(), seqId);
-            case 3305 -> sendPacket(out, 3306, ProtoWire.resultOkSint(), seqId);
-            case 3307 -> { // NK_RECEIVE_MAIL_ATTACHMENT_REQ
+                List<Map<String, Object>> mails = save.getOrInitMails();
                 ProtoWire.Writer rsp = ProtoWire.writer()
-                        .writeInt(1, f.getLong(1, 0)).writeSint(2, f.getSint(2, 1));
-                grantReward(save, rsp, 3, 1, 1, 500);
+                        .writeSint(1, mailType).writeInt(2, 0).writeInt(3, 0);
+                int count = 0;
+                for (Map<String, Object> m : mails) {
+                    long mt = (m.get("mail_type") instanceof Number t) ? t.longValue() : 1L;
+                    if (mailType > 0 && mailType != 3 && mt != mailType) continue;
+                    long mid = (m.get("mail_id") instanceof Number id) ? id.longValue() : 1001L;
+                    long rd = (m.get("read") instanceof Number r) ? r.longValue() : 0L;
+                    long claimed = (m.get("is_award_get") instanceof Number c) ? c.longValue() : 0L;
+                    long ts = (m.get("timestamp") instanceof Number t) ? t.longValue() : now;
+                    String subj = String.valueOf(m.getOrDefault("subject", ""));
+                    String bodyTxt = String.valueOf(m.getOrDefault("content", ""));
+                    int rt = (m.get("reward_type") instanceof Number n) ? n.intValue() : 0;
+                    int rp = (m.get("reward_param") instanceof Number n) ? n.intValue() : 0;
+                    int rc = (m.get("reward_count") instanceof Number n) ? n.intValue() : 0;
+                    ProtoWire.Writer mi = ProtoWire.writer()
+                            .writeInt(1, mid).writeSint(2, mt).writeSint(3, rd)
+                            .writeString(4, subj).writeString(5, bodyTxt);
+                    if (rt > 0 && rc > 0) mi.writeBytes(6, builders.buildRewardData(rt, rp, rc));
+                    mi.writeInt(7, ts).writeInt(8, claimed);
+                    rsp.writeMsg(4, mi);
+                    count++;
+                }
+                rsp.writeSint(5, 0).writeInt(6, count);
+                sendPacket(out, 3302, rsp.toByteArray(), seqId);
+            }
+            case 3303 -> { // NK_MARK_MAIL_READ_REQ
+                long mid = f.getLong(1, 0);
+                save.markMailRead(mid);
+                sendPacket(out, 3304, ProtoWire.writer().writeInt(1, mid).writeSint(2, f.getSint(2, 1)).toByteArray(), seqId);
+            }
+            case 3305 -> { // NK_DELETE_MAIL_REQ
+                save.deleteMail(f.getLong(1, 0));
+                sendPacket(out, 3306, ProtoWire.resultOkSint(), seqId);
+            }
+            case 3307 -> { // NK_RECEIVE_MAIL_ATTACHMENT_REQ
+                long mid = f.getLong(1, 0);
+                long mt = f.getSint(2, 1);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, mid).writeSint(2, mt);
+                Map<String, Object> claimed = save.claimMailAttachment(mid);
+                if (claimed != null) {
+                    int rt = (claimed.get("reward_type") instanceof Number n) ? n.intValue() : 0;
+                    int rp = (claimed.get("reward_param") instanceof Number n) ? n.intValue() : 0;
+                    int rc = (claimed.get("reward_count") instanceof Number n) ? n.intValue() : 0;
+                    grantReward(save, rsp, 3, rt, rp, rc);
+                }
                 rsp.writeSint(4, 0);
                 sendPacket(out, 3308, rsp.toByteArray(), seqId);
             }
-            case 3309 -> sendPacket(out, 3310, ProtoWire.writer().writeSint(1, f.getSint(1, 1)).writeSint(2, 0).toByteArray(), seqId);
+            case 3309 -> { // NK_DELETE_MAILS_REQ
+                long mt = f.getSint(1, 1);
+                save.deleteReadMails(mt);
+                sendPacket(out, 3310, ProtoWire.writer().writeSint(1, mt).writeSint(2, 0).toByteArray(), seqId);
+            }
             case 3313 -> sendPacket(out, 3314, ProtoWire.resultOkInt(), seqId);
             case 3315 -> sendPacket(out, 3316, ProtoWire.resultOkInt(), seqId);
             case 3317 -> sendPacket(out, 3318, ProtoWire.resultOkInt(), seqId);
             case 3319 -> sendPacket(out, 3320, ProtoWire.resultOkInt(), seqId);
             case 3135 -> { // PLAYER_SIGN_IN_REQ
                 int day = Math.max(1, f.getInt(1, 1));
-                save.addUniqueInt("sign_in_days", day);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
-                grantReward(save, rsp, 2, 2, 2, 50);
+                if (!save.getIntList("sign_in_days", List.of()).contains(day)) {
+                    save.addUniqueInt("sign_in_days", day);
+                    GameTables.SevenDayRewardCfg cfg = tables.sevenDayRewards.get(day);
+                    if (cfg != null) {
+                        grantReward(save, rsp, 2, cfg.rt1(), cfg.rp1(), cfg.rc1());
+                        grantReward(save, rsp, 2, cfg.rt2(), cfg.rp2(), cfg.rc2());
+                        grantReward(save, rsp, 2, cfg.rt3(), cfg.rp3(), cfg.rc3());
+                    } else {
+                        grantReward(save, rsp, 2, 1, 1, 500);
+                    }
+                }
                 sendPacket(out, 3136, rsp.toByteArray(), seqId);
             }
             case 3139 -> { // NK_CUMULATIVE_SIGN_IN_REQ
                 int day = Math.max(1, f.getInt(1, 1));
-                save.addUniqueInt("cumulative_sign_in_days", day);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 1000);
-                grantReward(save, rsp, 2, 2, 2, 100);
+                if (!save.getIntList("cumulative_sign_in_days", List.of()).contains(day)) {
+                    save.addUniqueInt("cumulative_sign_in_days", day);
+                    GameTables.SevenDayRewardCfg cfg = tables.sevenDayRewards.get(day);
+                    if (cfg != null) {
+                        grantReward(save, rsp, 2, cfg.rt1(), cfg.rp1(), cfg.rc1());
+                        grantReward(save, rsp, 2, cfg.rt2(), cfg.rp2(), cfg.rc2());
+                        grantReward(save, rsp, 2, cfg.rt3(), cfg.rp3(), cfg.rc3());
+                    } else {
+                        grantReward(save, rsp, 2, 1, 1, 500);
+                    }
+                }
                 sendPacket(out, 3140, rsp.toByteArray(), seqId);
             }
             case 4243 -> sendPacket(out, 4244, ProtoWire.resultOkInt(), seqId);
@@ -841,46 +947,68 @@ public final class LobbyTcpServer {
             case 3165 -> sendPacket(out, 3166, ProtoWire.resultOkInt(), seqId);
             case 3167 -> sendPacket(out, 3168, ProtoWire.resultOkInt(), seqId);
             case 3251 -> { // NK_ASK_EMPLOY_INFO_REQ (result=4)
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 3600).writeInt(2, 5);
+                int maxRefresh = tables.commonInt("WORK_REFRESH_COUNT_MAX", 3);
+                int refreshLeft = save.getInt("work_refresh_left", maxRefresh);
+                int[] rt = builders.computeWorkRuntime(save, now);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 3600).writeInt(2, refreshLeft);
                 builders.writeEmployList(save, rsp, 3);
-                rsp.writeInt(4, 0).writeInt(5, save.getInt("work_state", 0) > 0 ? 1 : 0);
+                rsp.writeInt(4, 0).writeInt(5, rt[0] > 0 ? 1 : 0);
                 sendPacket(out, 3252, rsp.toByteArray(), seqId);
             }
-            case 3253 -> sendPacket(out, 3254, ProtoWire.writer().writeInt(1, 3600).writeInt(2, 5).writeInt(3, 0).toByteArray(), seqId); // NK_ASK_EMPLOY_REFRESH_INFO_RSP (result=3)
+            case 3253 -> { // NK_ASK_EMPLOY_REFRESH_INFO_RSP (result=3)
+                int maxRefresh = tables.commonInt("WORK_REFRESH_COUNT_MAX", 3);
+                int refreshLeft = save.getInt("work_refresh_left", maxRefresh);
+                if (refreshLeft > 0) {
+                    refreshLeft--;
+                    save.put("work_refresh_left", (long) refreshLeft);
+                    save.put("work_refresh_seed", (long) (save.getInt("work_refresh_seed", 0) + 1));
+                }
+                sendPacket(out, 3254, ProtoWire.writer().writeInt(1, 3600).writeInt(2, refreshLeft).writeInt(3, 0).toByteArray(), seqId);
+            }
             case 3255 -> { // NK_ASK_CUR_WORK_INFO_REQ (result=6)
-                int st = save.getInt("work_state", 0);
-                int earn = save.getInt("work_earn", 0);
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, st).writeInt(2, 0).writeInt(3, earn);
+                int[] rt = builders.computeWorkRuntime(save, now);
+                int st = rt[0], remain = rt[1], accrued = rt[2], fullEarn = rt[3];
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, st).writeInt(2, remain).writeInt(3, accrued);
                 if (st > 0) {
                     int wid = save.getInt("work_id", tables.allWorkIds.get(0));
                     int eid = save.getInt("work_employ_id", tables.allEmployIds.get(0));
-                    rsp.writeMsg(5, ProtoWire.writer().writeInt(1, wid).writeInt(2, 200).writeInt(3, eid).writeInt(4, 1));
+                    rsp.writeMsg(5, ProtoWire.writer().writeInt(1, wid).writeInt(2, fullEarn).writeInt(3, eid).writeInt(4, 1));
                 }
                 rsp.writeInt(6, 0);
                 sendPacket(out, 3256, rsp.toByteArray(), seqId);
             }
             case 3257 -> { // NK_GET_WORK_EARN_REQ (result=6)
-                int earn = Math.max(500, save.getInt("work_earn", 600));
+                int[] rt = builders.computeWorkRuntime(save, now);
+                int accrued = rt[2];
+                int fullEarn = rt[3];
                 save.put("work_state", 0L);
-                save.put("work_earn", 0L);
-                save.addAssetDelta(1, earn);
+                save.put("work_start_time", 0L);
+                save.put("work_end_time", 0L);
+                if (accrued > 0) save.addAssetDelta(1, accrued);
                 ProtoWire.Writer rsp = ProtoWire.writer()
                         .writeInt(1, 0)
-                        .writeInt(2, earn)
-                        .writeInt(3, earn)
-                        .writeBytes(4, builders.buildRewardData(1, 1, earn))
-                        .writeInt(6, 0);
+                        .writeInt(2, accrued)
+                        .writeInt(3, fullEarn);
+                if (accrued > 0) rsp.writeBytes(4, builders.buildRewardData(1, 1, accrued));
+                rsp.writeInt(6, 0);
                 sendPacket(out, 3258, rsp.toByteArray(), seqId);
             }
             case 3261 -> { // NK_EMPLOY_WORK_REQ
                 int eid = f.getInt(2, tables.allEmployIds.get(0));
                 int wid = f.getInt(3, tables.allWorkIds.get(0));
-                save.put("work_state", 2L); // claimable immediately in offline mode
+                GameTables.WorkCfg wcfg = tables.workConfigs.get(wid);
+                int duration = wcfg != null ? wcfg.durationSec() : 21600;
+                int interval = wcfg != null ? Math.max(1, wcfg.intervalSec()) : 1800;
+                int earnPerTick = wcfg != null ? wcfg.earnPerTick() : 300;
+                int fullEarn = Math.max(earnPerTick, (duration / interval) * earnPerTick);
+                save.put("work_state", 1L); // real working state until work_end_time
                 save.put("work_employ_id", (long) eid);
                 save.put("work_id", (long) wid);
-                save.put("work_earn", 600L);
-                ProtoWire.Writer winfo = ProtoWire.writer().writeInt(1, wid).writeInt(2, 200).writeInt(3, eid).writeInt(4, 1);
+                save.put("work_start_time", now);
+                save.put("work_end_time", now + duration);
+                ProtoWire.Writer winfo = ProtoWire.writer().writeInt(1, wid).writeInt(2, fullEarn).writeInt(3, eid).writeInt(4, 1);
                 sendPacket(out, 3262, ProtoWire.writer().writeInt(1, 0).writeMsg(2, winfo).toByteArray(), seqId);
+                advanceDailyQuestByType(save, 1, 1); // DQT_WORK
             }
             case 3263 -> { // NK_UNLOCK_EMPLOY_REQ
                 int eid = f.getInt(2, 1);
@@ -889,14 +1017,20 @@ public final class LobbyTcpServer {
             }
             case 3501 -> { // NK_QUEST_RECEIVE_REWARD_REQ (result=2)
                 int qid = f.getInt(1, 0);
-                save.setCounterMap("daily_quest_rewarded", String.valueOf(qid), 1);
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, qid).writeSint(2, 0);
+                String qk = String.valueOf(qid);
                 GameTables.DailyQuestCfg dq = tables.dailyQuests.get(qid);
-                if (dq != null && (dq.rc1() > 0 || dq.rc2() > 0)) {
-                    grantReward(save, rsp, 3, dq.rt1(), dq.rp1(), dq.rc1());
-                    grantReward(save, rsp, 3, dq.rt2(), dq.rp2(), dq.rc2());
-                } else {
-                    grantReward(save, rsp, 3, 1, 1, 500);
+                int target = dq != null ? dq.targetValue() : 1;
+                int prog = save.getCounterMap("daily_quest_progress", qk, 0);
+                int already = save.getCounterMap("daily_quest_rewarded", qk, 0);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, qid).writeSint(2, 0);
+                if (already == 0 && prog >= target) {
+                    save.setCounterMap("daily_quest_rewarded", qk, 1);
+                    if (dq != null && (dq.rc1() > 0 || dq.rc2() > 0)) {
+                        grantReward(save, rsp, 3, dq.rt1(), dq.rp1(), dq.rc1());
+                        grantReward(save, rsp, 3, dq.rt2(), dq.rp2(), dq.rc2());
+                    } else {
+                        grantReward(save, rsp, 3, 1, 1, 200);
+                    }
                 }
                 sendPacket(out, 3502, rsp.toByteArray(), seqId);
             }
@@ -904,14 +1038,15 @@ public final class LobbyTcpServer {
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
                 for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
                     String qk = String.valueOf(dq.id());
-                    if (save.getCounterMap("daily_quest_rewarded", qk, 0) == 0) {
+                    int prog = save.getCounterMap("daily_quest_progress", qk, 0);
+                    if (save.getCounterMap("daily_quest_rewarded", qk, 0) == 0 && prog >= dq.targetValue()) {
                         save.setCounterMap("daily_quest_rewarded", qk, 1);
                         ProtoWire.Writer item = ProtoWire.writer().writeInt(1, dq.id());
                         if (dq.rc1() > 0 || dq.rc2() > 0) {
                             grantReward(save, item, 2, dq.rt1(), dq.rp1(), dq.rc1());
                             grantReward(save, item, 2, dq.rt2(), dq.rp2(), dq.rc2());
                         } else {
-                            grantReward(save, item, 2, 1, 1, 500);
+                            grantReward(save, item, 2, 1, 1, 200);
                         }
                         rsp.writeMsg(2, item);
                     }
@@ -1031,6 +1166,7 @@ public final class LobbyTcpServer {
                 int giftTypeId = (int) (uid > 10000 ? uid / 1000 : uid);
                 advanceEntrustByType(out, save, 19, giftTypeId, 1); // EQT_ADD_MOOD_VALUE
                 advanceEntrustByType(out, save, 9, giftTypeId, 1);  // EQT_NEKO_FAVOR
+                advanceDailyQuestByType(save, 5, 1); // DQT_GIVE_GIFTS
             }
             case 3191 -> sendPacket(out, 3192, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getLong(1, 100001L)).writeInt(3, f.getLong(2, 0)).toByteArray(), seqId); // NK_CLICK_BUBBLE
             case 3195 -> sendPacket(out, 3196, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1001)).writeInt(3, f.getInt(2, 0)).writeInt(4, 5).writeInt(5, 0).toByteArray(), seqId); // NK_FASHION_UPGRADE
@@ -1051,14 +1187,48 @@ public final class LobbyTcpServer {
 
             // ---------- Dance Class (3471..3484), World Tour (3371..3374) & Snow Dance (4321..4326) ----------
             case 3471 -> { // NK_DANCE_CLASS_REQ
-                byte[] rsp = ProtoWire.writer()
-                        .writeInt(1, 0).writeInt(2, 0).writeInt(3, now).writeInt(4, now + 86400)
-                        .writeInt(5, 5).writeInt(6, 0).toByteArray();
-                sendPacket(out, 3472, rsp, seqId);
+                int seats = save.getInt("dance_class_seats", 1);
+                int refreshCnt = save.getInt("dance_class_refresh_count", 0);
+                int chosenTeacherId = save.getInt("dance_class_teacher_id", 0);
+                int status = chosenTeacherId > 0 ? 1 : 0;
+                ProtoWire.Writer rsp = ProtoWire.writer()
+                        .writeInt(1, 0).writeInt(2, status).writeInt(3, now).writeInt(4, now + 86400)
+                        .writeInt(5, seats).writeInt(6, refreshCnt);
+                writeDanceTeachers(rsp, 7, refreshCnt);
+                if (chosenTeacherId > 0) {
+                    GameTables.DanceTeacherCfg chosen = findDanceTeacher(chosenTeacherId);
+                    if (chosen != null) rsp.writeMsg(8, buildDanceTeacherMsg(chosen));
+                }
+                sendPacket(out, 3472, rsp.toByteArray(), seqId);
             }
-            case 3473 -> sendPacket(out, 3474, ProtoWire.resultOkInt(), seqId); // NK_GET_DANCE_TEACHER_APPOINT
-            case 3481 -> sendPacket(out, 3482, ProtoWire.writer().writeInt(1, 0).writeInt(3, 1).toByteArray(), seqId); // NK_DANCE_CLASS_REFRESH
-            case 3483 -> sendPacket(out, 3484, ProtoWire.writer().writeInt(1, 0).writeInt(2, 6).toByteArray(), seqId); // NK_DANCE_CLASS_BUY_SEAT
+            case 3473 -> { // NK_GET_DANCE_TEACHER_APPOINT
+                int tid = f.getInt(1, 0);
+                GameTables.DanceTeacherCfg chosen = findDanceTeacher(tid);
+                if (chosen != null) {
+                    save.addAssetDelta(chosen.assetType(), -chosen.assetValue());
+                    save.put("dance_class_teacher_id", (long) chosen.id());
+                }
+                sendPacket(out, 3474, ProtoWire.resultOkInt(), seqId);
+            }
+            case 3481 -> { // NK_DANCE_CLASS_REFRESH
+                int refreshCnt = save.getInt("dance_class_refresh_count", 0) + 1;
+                save.put("dance_class_refresh_count", (long) refreshCnt);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                writeDanceTeachers(rsp, 2, refreshCnt);
+                rsp.writeInt(3, refreshCnt);
+                sendPacket(out, 3482, rsp.toByteArray(), seqId);
+            }
+            case 3483 -> { // NK_DANCE_CLASS_BUY_SEAT
+                int curSeats = save.getInt("dance_class_seats", 1);
+                int reqSeat = f.getInt(1, curSeats + 1);
+                int nextSeat = Math.max(curSeats + 1, reqSeat);
+                GameTables.DanceSeatCfg scfg = tables.danceSeats.get(nextSeat);
+                if (scfg != null && scfg.cost() > 0) {
+                    save.addAssetDelta(scfg.assetType(), -scfg.cost());
+                }
+                save.put("dance_class_seats", (long) nextSeat);
+                sendPacket(out, 3484, ProtoWire.writer().writeInt(1, 0).writeInt(2, nextSeat).toByteArray(), seqId);
+            }
             case 3371 -> { // NK_WORLD_TOUR_INFO_REQ
                 byte[] rsp = ProtoWire.writer()
                         .writeInt(1, 0).writeInt(2, 90000).writeInt(3, 1).writeInt(4, 1).writeInt(5, 1).toByteArray();
@@ -1282,8 +1452,67 @@ public final class LobbyTcpServer {
             int defaultPropCount = save.isFullTest() ? 99 : 5;
             int cur = save.getPropCount(rp, defaultPropCount);
             save.setCounterMap("backpack", String.valueOf(rp), cur + rc);
+        } else if (rt == 14 && rp > 0) { // RT_NEKO
+            save.addUniqueInt("unlocked_nekos", rp);
         } else if (rt > 0 && rp > 0 && rt < 30 && rt != 18) {
             save.addAssetDelta(rt, rc);
+        }
+    }
+
+    private void settleFinishedTravels(LocalSave save, long now) {
+        Map<String, Long> active = save.getCounterMapSnapshot("neko_travel_end");
+        for (Map.Entry<String, Long> e : active.entrySet()) {
+            long endT = e.getValue();
+            if (endT > 0L && now >= endT) {
+                try {
+                    long uid = Long.parseLong(e.getKey());
+                    save.removeCounterMapKey("neko_travel_end", e.getKey());
+                    save.setLongCounterMap("pending_travel_rewards", String.valueOf(endT), uid);
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+    }
+
+    private void advanceDailyQuestByType(LocalSave save, int dqType, int delta) {
+        for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
+            if (dq.type() != dqType) continue;
+            String qk = String.valueOf(dq.id());
+            int cur = save.getCounterMap("daily_quest_progress", qk, 0);
+            if (cur < dq.targetValue()) {
+                save.setCounterMap("daily_quest_progress", qk, Math.min(dq.targetValue(), cur + Math.max(1, delta)));
+            }
+        }
+    }
+
+    private GameTables.DanceTeacherCfg findDanceTeacher(int teacherId) {
+        for (GameTables.DanceTeacherCfg t : tables.danceTeachers) {
+            if (t.id() == teacherId) return t;
+        }
+        return tables.danceTeachers.isEmpty() ? null : tables.danceTeachers.get(0);
+    }
+
+    private ProtoWire.Writer buildDanceTeacherMsg(GameTables.DanceTeacherCfg t) {
+        ProtoWire.Writer w = ProtoWire.writer()
+                .writeInt(1, t.id())
+                .writeInt(2, t.level())
+                .writeInt(3, t.studyTimeSec())
+                .writeInt(4, t.assetType())
+                .writeInt(5, t.assetValue());
+        int cCount = Math.min(3, tables.allDanceCourseIds.size());
+        for (int i = 0; i < cCount; i++) {
+            int cid = tables.allDanceCourseIds.get((t.id() + i) % tables.allDanceCourseIds.size());
+            w.writeMsg(6, ProtoWire.writer().writeInt(1, cid));
+        }
+        w.writeInt(7, t.teacherType());
+        return w;
+    }
+
+    private void writeDanceTeachers(ProtoWire.Writer rsp, int fieldNum, int refreshSeed) {
+        if (tables.danceTeachers.isEmpty()) return;
+        int n = Math.min(3, tables.danceTeachers.size());
+        for (int i = 0; i < n; i++) {
+            GameTables.DanceTeacherCfg t = tables.danceTeachers.get((refreshSeed * 3 + i) % tables.danceTeachers.size());
+            rsp.writeMsg(fieldNum, buildDanceTeacherMsg(t));
         }
     }
 

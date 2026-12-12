@@ -31,6 +31,17 @@ public final class GameTables {
                                 int rt1, int rp1, int rc1,
                                 int rt2, int rp2, int rc2) {}
 
+    public record WorkCfg(int id, int durationSec, int energyPerTick, int earnPerTick, int intervalSec) {}
+
+    public record SevenDayRewardCfg(int day,
+                                    int rt1, int rp1, int rc1,
+                                    int rt2, int rp2, int rc2,
+                                    int rt3, int rp3, int rc3) {}
+
+    public record DanceTeacherCfg(int id, int level, int assetType, int assetValue, int studyTimeSec, int teacherType) {}
+
+    public record DanceSeatCfg(int seatNum, int unlockType, int assetType, int cost) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -49,6 +60,13 @@ public final class GameTables {
     public final Map<Integer, DailyQuestCfg> dailyQuests;
     public final List<Integer> allEmployIds;
     public final List<Integer> allWorkIds;
+    public final Map<Integer, WorkCfg> workConfigs;
+    public final Map<Integer, Integer> feedPropHatchSeconds;
+    public final Map<Integer, SevenDayRewardCfg> sevenDayRewards;
+    public final List<DanceTeacherCfg> danceTeachers;
+    public final List<Integer> allDanceCourseIds;
+    public final Map<Integer, DanceSeatCfg> danceSeats;
+    public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
     public final List<Integer> allFetterIds;
@@ -95,9 +113,17 @@ public final class GameTables {
         this.shopItemsByType = Collections.unmodifiableMap(shopMap);
         this.dailyQuests = Collections.unmodifiableMap(loadDailyQuests());
         List<Integer> employs = loadTableIds("EmployConfig.bytes");
-        this.allEmployIds = employs.isEmpty() ? List.of(1, 2, 3, 4) : List.copyOf(employs);
-        List<Integer> works = loadTableIds("WorkConfig.bytes");
-        this.allWorkIds = works.isEmpty() ? List.of(101, 102, 103, 104) : List.copyOf(works);
+        this.allEmployIds = employs.isEmpty() ? List.of(1, 2, 3) : List.copyOf(employs);
+        Map<Integer, WorkCfg> wMap = loadWorkConfigs();
+        this.workConfigs = Collections.unmodifiableMap(wMap);
+        List<Integer> works = new ArrayList<>(wMap.keySet());
+        this.allWorkIds = works.isEmpty() ? List.of(110102) : List.copyOf(works);
+        this.feedPropHatchSeconds = Collections.unmodifiableMap(loadFeedPropHatchSeconds());
+        this.sevenDayRewards = Collections.unmodifiableMap(loadSevenDayRewards());
+        this.danceTeachers = List.copyOf(loadDanceTeachers());
+        this.allDanceCourseIds = List.copyOf(loadTableIds("DanceClassCourseConfig.bytes"));
+        this.danceSeats = Collections.unmodifiableMap(loadDanceSeats());
+        this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
         this.allFetterIds = List.copyOf(loadTableIds("FetterConfig.bytes"));
@@ -348,6 +374,184 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load SubEntrustQuestConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    public int commonInt(String key, int def) {
+        return commonInts.getOrDefault(key, def);
+    }
+
+    private Map<String, Integer> loadCommonInts() {
+        Path path = tableDir.resolve("commonConfig.bytes");
+        Map<String, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int klen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                String key = new String(d, pos, klen, StandardCharsets.UTF_8);
+                pos += klen;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                if (rlen >= 8) {
+                    res.put(key, bb.getInt(pos + 4));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load commonConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, WorkCfg> loadWorkConfigs() {
+        Path path = tableDir.resolve("WorkConfig.bytes");
+        Map<Integer, WorkCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 12);
+                int duration = v[3] > 0 ? v[3] : 21600;
+                int energy = v[4] > 0 ? v[4] : 20;
+                int earn = v[5] > 0 ? v[5] : 300;
+                int interval = v[11] > 0 ? v[11] : 1800;
+                res.put(rid, new WorkCfg(rid, duration, energy, earn, interval));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load WorkConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, Integer> loadFeedPropHatchSeconds() {
+        Path path = tableDir.resolve("FeedPropsConfig.bytes");
+        Map<Integer, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 7);
+                int propId = v[1] > 0 ? v[1] : rid;
+                int sec = v[6] > 0 ? v[6] : 2250;
+                res.put(rid, sec);
+                res.put(propId, sec);
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load FeedPropsConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, SevenDayRewardCfg> loadSevenDayRewards() {
+        Path path = tableDir.resolve("SevenDayReward.bytes");
+        Map<Integer, SevenDayRewardCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 13);
+                res.put(rid, new SevenDayRewardCfg(rid,
+                        v[1], v[2], v[3],
+                        v[5], v[6], v[7],
+                        v[9], v[10], v[11]));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load SevenDayReward.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private List<DanceTeacherCfg> loadDanceTeachers() {
+        Path path = tableDir.resolve("DanceClassTeacherConfig.bytes");
+        List<DanceTeacherCfg> res = new ArrayList<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 13);
+                int lv = v[2] > 0 ? v[2] : 1;
+                int assetType = v[3] > 0 ? v[3] : 1;
+                int assetVal = v[4] > 0 ? v[4] : 300;
+                int studySec = v[11] > 0 ? v[11] * 60 : 3600;
+                int tType = v[12] > 0 ? v[12] : 1;
+                res.add(new DanceTeacherCfg(rid, lv, assetType, assetVal, studySec, tType));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load DanceClassTeacherConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, DanceSeatCfg> loadDanceSeats() {
+        Path path = tableDir.resolve("DanceClassSeatConfig.bytes");
+        Map<Integer, DanceSeatCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 5);
+                res.put(rid, new DanceSeatCfg(rid, v[1], v[2] > 0 ? v[2] : 1, Math.max(0, v[3])));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load DanceClassSeatConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

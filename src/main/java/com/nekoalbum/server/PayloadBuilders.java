@@ -258,35 +258,68 @@ public final class PayloadBuilders {
     }
 
     public void writeEmployList(LocalSave save, ProtoWire.Writer target, int fieldNum) {
+        int refreshSeed = save.getInt("work_refresh_seed", 0);
         for (int i = 0; i < tables.allEmployIds.size(); i++) {
             int employId = tables.allEmployIds.get(i);
-            int workId = tables.allWorkIds.get(i % tables.allWorkIds.size());
-            int unlocked = save.getCounterMap("employ_unlocked", String.valueOf(employId), i < 2 ? 1 : 0);
+            int workIdx = (i + refreshSeed * Math.max(1, tables.allEmployIds.size())) % tables.allWorkIds.size();
+            int workId = tables.allWorkIds.get(workIdx);
+            GameTables.WorkCfg wcfg = tables.workConfigs.get(workId);
+            int fullEarn = wcfg != null
+                    ? (wcfg.durationSec() / Math.max(1, wcfg.intervalSec())) * wcfg.earnPerTick()
+                    : 3600;
+            int unlocked = save.getCounterMap("employ_unlocked", String.valueOf(employId), i == 0 ? 1 : 0);
             target.writeMsg(fieldNum, ProtoWire.writer()
                     .writeInt(1, workId)
-                    .writeInt(2, 200)
+                    .writeInt(2, fullEarn)
                     .writeInt(3, employId)
                     .writeInt(4, unlocked));
         }
     }
 
-    public byte[] buildWorkInfo(LocalSave save) {
+    public int[] computeWorkRuntime(LocalSave save, long now) {
         int workState = save.getInt("work_state", 0);
-        int workEarn = save.getInt("work_earn", 0);
+        if (workState == 0) return new int[]{0, 0, 0, 0};
+        long startT = save.getLong("work_start_time", now);
+        long endT = save.getLong("work_end_time", startT);
+        int wid = save.getInt("work_id", tables.allWorkIds.get(0));
+        GameTables.WorkCfg wcfg = tables.workConfigs.get(wid);
+        int interval = wcfg != null ? Math.max(1, wcfg.intervalSec()) : 1800;
+        int earnPerTick = wcfg != null ? wcfg.earnPerTick() : 300;
+        int duration = wcfg != null ? wcfg.durationSec() : 21600;
+        int fullEarn = Math.max(earnPerTick, (duration / interval) * earnPerTick);
+        int remain = (int) Math.max(0L, endT - now);
+        if (workState == 1 && remain == 0) {
+            workState = 2; // finished, ready to claim
+            save.put("work_state", 2L);
+        }
+        long elapsed = Math.max(0L, Math.min(duration, now - startT));
+        int accrued = (workState == 2) ? fullEarn : Math.min(fullEarn, (int) (elapsed / interval) * earnPerTick);
+        return new int[]{workState, remain, accrued, fullEarn};
+    }
+
+    public byte[] buildWorkInfo(LocalSave save) {
+        long now = System.currentTimeMillis() / 1000L;
+        int[] rt = computeWorkRuntime(save, now);
+        int workState = rt[0];
+        int remain = rt[1];
+        int accrued = rt[2];
+        int fullEarn = rt[3];
+        int maxRefresh = tables.commonInt("WORK_REFRESH_COUNT_MAX", 3);
+        int refreshLeft = save.getInt("work_refresh_left", maxRefresh);
         ProtoWire.Writer w = ProtoWire.writer()
                 .writeInt(1, 100)
                 .writeInt(2, 100)
                 .writeInt(3, 0)
                 .writeInt(4, workState)
-                .writeInt(5, 0)
-                .writeInt(6, workEarn);
+                .writeInt(5, remain)
+                .writeInt(6, accrued);
         if (workState > 0) {
             int wid = save.getInt("work_id", tables.allWorkIds.get(0));
             int eid = save.getInt("work_employ_id", tables.allEmployIds.get(0));
             w.writeMsg(8, ProtoWire.writer()
-                    .writeInt(1, wid).writeInt(2, 200).writeInt(3, eid).writeInt(4, 1));
+                    .writeInt(1, wid).writeInt(2, fullEarn).writeInt(3, eid).writeInt(4, 1));
         }
-        w.writeInt(9, 3600).writeInt(10, 5);
+        w.writeInt(9, 3600).writeInt(10, refreshLeft);
         writeEmployList(save, w, 11);
         w.writeInt(12, 0);
         return w.toByteArray();
@@ -348,7 +381,7 @@ public final class PayloadBuilders {
 
         ProtoWire.Writer dailyQuestsData = ProtoWire.writer();
         for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
-            int prog = save.getCounterMap("daily_quest_progress", String.valueOf(dq.id()), dq.targetValue());
+            int prog = save.getCounterMap("daily_quest_progress", String.valueOf(dq.id()), 0);
             int rewarded = save.getCounterMap("daily_quest_rewarded", String.valueOf(dq.id()), 0);
             dailyQuestsData.writeMsg(1, ProtoWire.writer()
                     .writeInt(1, dq.id())
@@ -383,9 +416,16 @@ public final class PayloadBuilders {
         }
 
         for (int cid = 0; cid < 4; cid++) {
-            int st = save.getCounterMap("cattery_state", String.valueOf(cid), 0);
-            int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", String.valueOf(cid), 1010);
-            player.writeBytes(8, buildCattery(cid, st, tid, st == 0 ? 0 : now, st == 0 ? 0 : 5));
+            String ck = String.valueOf(cid);
+            int st = save.getCounterMap("cattery_state", ck, 0);
+            int tid = st == 0 ? 0 : save.getCounterMap("cattery_type", ck, 1010);
+            long endT = st == 0 ? 0L : save.getLongCounterMap("cattery_end_time", ck, 0L);
+            int dur = st == 0 ? 0 : save.getCounterMap("cattery_duration", ck, 2250);
+            if (st == 2 && endT > 0L && now >= endT) {
+                st = 3; // CS_HATCHED
+                save.setCounterMap("cattery_state", ck, 3);
+            }
+            player.writeBytes(8, buildCattery(cid, st, tid, endT, dur));
         }
 
         player.writeMsg(9, nekommData)
