@@ -74,6 +74,8 @@ public final class GameTables {
 
     public record AssetsConvertCfg(int sourceAsset, int targetAsset, int sourceUnit, int targetUnit) {}
 
+    public record CreditRewardCfg(int id, int assetType, int cost, int dropPkgId, int buyLimit) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -128,6 +130,7 @@ public final class GameTables {
     public final Map<Integer, CostItem> danceRefreshCosts;
     public final Map<Integer, AlchemyRecipeCfg> alchemyRecipes;
     public final Map<Integer, Integer> creditRewardDropPkg;
+    public final Map<Integer, CreditRewardCfg> creditRewards;
     public final Map<String, List<CostItem>> formQualityCosts;
     public final Map<Integer, Integer> travelAlbumDropPkg;
     public final Map<Integer, Integer> photoCollectDropPkg;
@@ -223,6 +226,7 @@ public final class GameTables {
         this.danceRefreshCosts = Collections.unmodifiableMap(loadDanceRefreshCosts());
         this.alchemyRecipes = Collections.unmodifiableMap(loadAlchemyRecipes());
         this.creditRewardDropPkg = Collections.unmodifiableMap(loadIdToIntCol("CreditReward.bytes", 3, 6));
+        this.creditRewards = Collections.unmodifiableMap(loadCreditRewards());
         this.formQualityCosts = Collections.unmodifiableMap(loadFormQualityCosts());
         this.travelAlbumDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelAlbumConfig.bytes", 9, 12));
         this.photoCollectDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelPhotoCollect.bytes", 23, 25));
@@ -1582,6 +1586,37 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load TreasureConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, CreditRewardCfg> loadCreditRewards() {
+        Path path = tableDir.resolve("CreditReward.bytes");
+        Map<Integer, CreditRewardCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 6);
+                if (rid > 0 && v[3] > 0) {
+                    int assetType = v[1] > 0 ? v[1] : 11;
+                    int cost = Math.max(0, v[2]);
+                    int buyLimit = Math.max(1, v[4]);
+                    res.put(rid, new CreditRewardCfg(rid, assetType, cost, v[3], buyLimit));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load CreditReward.bytes: " + ex.getMessage());
         }
         return res;
     }
