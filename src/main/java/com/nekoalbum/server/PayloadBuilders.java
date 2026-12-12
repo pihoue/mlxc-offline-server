@@ -587,9 +587,9 @@ public final class PayloadBuilders {
         }
         player.writeMsg(41, gardenData);
 
-        // Sync Food Workshop active slots (field 42)
+        // Sync Food Workshop active slots (field 42, IDs from FoodWorkShopConfig.bytes)
         ProtoWire.Writer foodData = ProtoWire.writer();
-        for (int wbId : new int[]{101, 102, 103}) {
+        for (int wbId : tables.allFoodWorkshopIds) {
             ProtoWire.Writer wb = ProtoWire.writer().writeInt(1, wbId).writeInt(2, 0);
             for (int slotId = 1; slotId <= 2; slotId++) {
                 String sk = wbId + "_" + slotId;

@@ -143,6 +143,7 @@ public final class GameTables {
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
     public final List<Integer> allFetterIds;
+    public final List<Integer> allFoodWorkshopIds;
     public final List<Integer> starterPropIds;
 
     public GameTables(Path projectRoot) {
@@ -239,6 +240,8 @@ public final class GameTables {
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
         this.allFetterIds = List.copyOf(loadTableIds("FetterConfig.bytes"));
+        List<Integer> fwIds = loadTableIds("FoodWorkShopConfig.bytes");
+        this.allFoodWorkshopIds = fwIds.isEmpty() ? List.of(101, 102, 103) : List.copyOf(fwIds);
 
         LinkedHashSet<Integer> props = new LinkedHashSet<>();
         props.addAll(loadTableIds("FeedPropsConfig.bytes"));
