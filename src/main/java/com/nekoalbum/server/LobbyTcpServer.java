@@ -368,9 +368,31 @@ public final class LobbyTcpServer {
                 advanceEntrustByType(out, save, 9, touchTypeId, 1);  // EQT_NEKO_FAVOR
                 advanceDailyQuestByType(save, 3, 1); // DQT_INTERACT
             }
-            case 3233 -> { // NK_ASK_REFRESH_NEKO_HP_REQ
+            case 3233 -> { // NK_ASK_REFRESH_NEKO_HP_REQ (NEKO_HP_RECORER_UINT_CIRCLE_TIME=300s)
                 long uid = f.getLong(1, 1001001L);
-                byte[] rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, uid).writeInt(3, 3600).writeInt(4, 0).toByteArray();
+                int maxHp = tables.commonInt("NEKO_BORN_HP_LIMIT", 1000);
+                int hpCircle = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_TIME", 300));
+                int hpAdd = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_ADD", 5));
+                String uk = String.valueOf(uid);
+                int curHp = save.getCounterMap("neko_hp", uk, maxHp);
+                long hpTs = save.getLongCounterMap("neko_hp_ts", uk, 0L);
+                int nextRemain = 0;
+                if (curHp < maxHp) {
+                    if (hpTs <= 0L) {
+                        hpTs = now;
+                        save.setLongCounterMap("neko_hp_ts", uk, hpTs);
+                    }
+                    long elapsed = Math.max(0L, now - hpTs);
+                    long ticks = elapsed / hpCircle;
+                    if (ticks > 0L) {
+                        curHp = (int) Math.min(maxHp, curHp + ticks * hpAdd);
+                        save.setCounterMap("neko_hp", uk, curHp);
+                        hpTs += ticks * hpCircle;
+                        save.setLongCounterMap("neko_hp_ts", uk, hpTs);
+                    }
+                    nextRemain = curHp >= maxHp ? 0 : (int) Math.max(1L, hpCircle - (now - hpTs));
+                }
+                byte[] rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, uid).writeInt(3, nextRemain).writeInt(4, 0).toByteArray();
                 sendPacket(out, 3234, rsp, seqId);
             }
             case 3281 -> { // NK_CLEAR_CATTERY_REQ
@@ -895,16 +917,24 @@ public final class LobbyTcpServer {
                 for (int x : arenaNekos) rsp.writeMsg(2, ProtoWire.writer().writeInt(1, x));
                 sendPacket(out, 3454, rsp.toByteArray(), seqId);
             }
-            case 3461 -> { // NK_ASK_BEGIN_ARENA_DANCE_REQ
+            case 3461 -> { // NK_ASK_BEGIN_ARENA_DANCE_REQ (daily cap 5)
                 List<Integer> nekos = f.getIntList(2);
                 if (nekos.isEmpty()) nekos = List.of(1001);
                 int musicId = tables.allMusicIds.isEmpty() ? 1001 : tables.allMusicIds.get(0);
+                int usedArena = save.getCounterMap("daily_arena_dance_used", "count", 0);
+                int maxArena = 5;
+                if (usedArena >= maxArena) {
+                    sendPacket(out, 3462, ProtoWire.writer().writeInt(1, 1).writeInt(7, usedArena).toByteArray(), seqId);
+                    break;
+                }
+                int nextUsed = usedArena + 1;
+                save.setCounterMap("daily_arena_dance_used", "count", nextUsed);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 for (int nid : nekos) rsp.writeBytes(2, builders.buildSingleNekoActions(nid));
                 for (byte[] fr : f.getBytesList(3)) rsp.writeBytes(3, fr);
                 rsp.writeInt(4, musicId).writeInt(5, 1);
                 grantReward(save, rsp, 6, 1, 1, 1500);
-                rsp.writeInt(7, 1).writeInt(8, 30000L * nekos.size()).writeInt(9, 1);
+                rsp.writeInt(7, nextUsed).writeInt(8, 30000L * nekos.size()).writeInt(9, 1);
                 sendPacket(out, 3462, rsp.toByteArray(), seqId);
                 advanceDailyQuestByType(save, 8, 1); // DQT_DANCE
             }
@@ -1457,10 +1487,8 @@ public final class LobbyTcpServer {
 
             // ---------- Fetter / Relic System (4329..4332, 62101..62106) ----------
             case 4329 -> sendPacket(out, 4330, ProtoWire.resultOkInt(), seqId); // FETTER_RED_DOT
-            case 4331 -> { // FETTER_TRANSFER
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
-                sendPacket(out, 4332, rsp.toByteArray(), seqId);
+            case 4331 -> { // FETTER_TRANSFER (no free coin mint)
+                sendPacket(out, 4332, ProtoWire.writer().writeInt(1, 0).toByteArray(), seqId);
             }
             case 62101, 62103, 62105 -> { // NK_FETTER_UPDATE_STAR / LEVEL / EQUIP
                 long fid = f.getSint(1, 1);
@@ -1778,13 +1806,19 @@ public final class LobbyTcpServer {
             case 4315 -> sendPacket(out, 4316, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1001)).writeInt(4, f.getInt(2, 100001)).toByteArray(), seqId); // PLAYER_TRAVEL_SCENE_ALBUM
             case 3561 -> sendPacket(out, 3562, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(4, 0).toByteArray(), seqId); // NK_TRAVEL_ALBUM_PAGE
             case 3563, 3567, 3573 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId);
-            case 3565 -> {
+            case 3565 -> { // NK_TRAVEL_ALBUM_UNLOCK_REWARD_REQ (TravelAlbumConfig.bytes -> DropPackageConfig)
                 int aid = f.getInt(1, 1);
                 String ak = "3565_" + aid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, aid);
                 if (save.getCounterMap("one_shot_claimed", ak, 0) == 0) {
                     save.setCounterMap("one_shot_claimed", ak, 1);
-                    grantReward(save, rsp, 3, 1, 1, 500);
+                    Integer pkgId = tables.travelAlbumDropPkg.get(aid);
+                    List<GameTables.CostItem> drops = pkgId != null ? tables.rollDropPackage(pkgId) : List.of();
+                    if (!drops.isEmpty()) {
+                        for (GameTables.CostItem d : drops) grantReward(save, rsp, 3, d.type(), d.param(), d.count());
+                    } else {
+                        grantReward(save, rsp, 3, 1, 1, 500);
+                    }
                 }
                 sendPacket(out, 3566, rsp.toByteArray(), seqId);
             }
@@ -2184,8 +2218,10 @@ public final class LobbyTcpServer {
             save.put("daily_random_event_used", new LinkedHashMap<>());
             save.put("daily_random_plot_used", new LinkedHashMap<>());
             save.put("daily_gift_used", new LinkedHashMap<>());
+            save.put("daily_arena_dance_used", new LinkedHashMap<>());
             save.put("shop_bought", new LinkedHashMap<>());
             save.put("dance_class_refresh_count", 0L);
+            save.put("work_refresh_left", (long) tables.commonInt("WORK_REFRESH_COUNT_MAX", 3));
             System.out.printf("[DAILY-RESET] Reset daily counters for date=%s (prev=%s)%n", today, last);
         }
     }

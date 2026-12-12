@@ -137,9 +137,24 @@ public final class PayloadBuilders {
                 }
             }
         }
-        w.writeInt(11, 100)             // max_hp
-                .writeInt(12, 100)      // hp
-                .writeInt(13, 100)      // motivation
+        int maxHp = tables.commonInt("NEKO_BORN_HP_LIMIT", 1000);
+        int hpCircle = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_TIME", 300));
+        int hpAdd = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_ADD", 5));
+        int storedHp = save.getCounterMap("neko_hp", String.valueOf(uid), maxHp);
+        long hpTs = save.getLongCounterMap("neko_hp_ts", String.valueOf(uid), 0L);
+        int curHp = storedHp;
+        if (curHp < maxHp && hpTs > 0L && now > hpTs) {
+            long ticks = (now - hpTs) / hpCircle;
+            if (ticks > 0L) {
+                curHp = (int) Math.min(maxHp, curHp + ticks * hpAdd);
+                save.setCounterMap("neko_hp", String.valueOf(uid), curHp);
+                save.setLongCounterMap("neko_hp_ts", String.valueOf(uid), hpTs + ticks * hpCircle);
+            }
+        }
+        int maxMot = tables.commonInt("NEKO_MOTIVATION_MAX_VALUE", 200);
+        w.writeInt(11, maxHp)           // max_hp (NEKO_BORN_HP_LIMIT=1000)
+                .writeInt(12, curHp)    // hp (real time-recovered)
+                .writeInt(13, maxMot)   // motivation (NEKO_MOTIVATION_MAX_VALUE=200)
                 .writeInt(14, 0);       // is_injuryed
         int actCount = Math.min(6, tables.allDanceActionIds.size());
         int defActLv = save.isFullTest() ? 100 : 1;

@@ -122,6 +122,7 @@ public final class GameTables {
     public final Map<Integer, AlchemyRecipeCfg> alchemyRecipes;
     public final Map<Integer, Integer> creditRewardDropPkg;
     public final Map<String, List<CostItem>> formQualityCosts;
+    public final Map<Integer, Integer> travelAlbumDropPkg;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -209,6 +210,7 @@ public final class GameTables {
         this.alchemyRecipes = Collections.unmodifiableMap(loadAlchemyRecipes());
         this.creditRewardDropPkg = Collections.unmodifiableMap(loadIdToIntCol("CreditReward.bytes", 3, 6));
         this.formQualityCosts = Collections.unmodifiableMap(loadFormQualityCosts());
+        this.travelAlbumDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelAlbumConfig.bytes", 9, 12));
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
