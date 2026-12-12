@@ -1027,6 +1027,7 @@ public final class LobbyTcpServer {
                 int maxSec = tables.commonInt("REFINE_TIME_ADDITION_LIMIT", 43200);
                 int workSec = Math.min(maxSec, baseSec + times * stepSec);
                 save.put("alchemy_ready_at", now + workSec);
+                save.put("alchemy_start_at", now);
                 save.put("alchemy_drop_pkg", (long) dropPkgId);
                 sendPacket(out, 4202, ProtoWire.resultOkSint(), seqId);
             }
@@ -1036,6 +1037,7 @@ public final class LobbyTcpServer {
                 if (readyAt > 0L && now >= readyAt) {
                     int dropPkgId = save.getInt("alchemy_drop_pkg", 500001);
                     save.put("alchemy_ready_at", 0L);
+                    save.put("alchemy_start_at", 0L);
                     save.put("alchemy_drop_pkg", 0L);
                     List<GameTables.CostItem> drops = tables.rollDropPackage(dropPkgId);
                     if (!drops.isEmpty()) {
@@ -1086,6 +1088,8 @@ public final class LobbyTcpServer {
                 int durSec = fcfg != null ? fcfg.durationSec() : tables.commonInt("COOKHOUSE_NEKO_WORK_TIME", 3600);
                 int dropPkgId = fcfg != null ? fcfg.dropPkgId() : 400001;
                 save.setLongCounterMap("food_slot_ready_at", sk, now + durSec);
+                save.setLongCounterMap("food_slot_start_at", sk, now);
+                save.setCounterMap("food_slot_food_id", sk, foodId);
                 save.setCounterMap("food_slot_drop_pkg", sk, dropPkgId);
                 sendPacket(out, 64004, ProtoWire.resultOkSint(), seqId);
             }
@@ -1098,6 +1102,8 @@ public final class LobbyTcpServer {
                 if (readyAt > 0L && now >= readyAt) {
                     int dropPkgId = save.getCounterMap("food_slot_drop_pkg", sk, 400001);
                     save.removeCounterMapKey("food_slot_ready_at", sk);
+                    save.removeCounterMapKey("food_slot_start_at", sk);
+                    save.removeCounterMapKey("food_slot_food_id", sk);
                     save.removeCounterMapKey("food_slot_drop_pkg", sk);
                     List<GameTables.CostItem> drops = tables.rollDropPackage(dropPkgId);
                     if (!drops.isEmpty()) {
@@ -1622,7 +1628,21 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 3198, rsp.toByteArray(), seqId);
             }
-            case 3199 -> sendPacket(out, 3200, ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 1001)).toByteArray(), seqId); // NK_FORM_QUALITY_UPGRADE
+            case 3199 -> { // NK_FORM_QUALITY_UPGRADE (NekoFormQualityConfig.bytes, cap 3)
+                int formId = f.getInt(1, 0);
+                int curQ = save.getCounterMap("neko_form_quality", String.valueOf(formId), save.isFullTest() ? 3 : 1);
+                if (curQ >= 3) {
+                    sendPacket(out, 3200, ProtoWire.writer().writeSint(1, 1).writeInt(2, formId).toByteArray(), seqId);
+                    break;
+                }
+                List<GameTables.CostItem> costs = tables.formQualityCosts.get(formId + "_" + curQ);
+                if (costs != null && !consumeCosts(save, costs)) {
+                    sendPacket(out, 3200, ProtoWire.writer().writeSint(1, 1).writeInt(2, formId).toByteArray(), seqId);
+                    break;
+                }
+                save.incrementCounterMap("neko_form_quality", String.valueOf(formId), 1, curQ);
+                sendPacket(out, 3200, ProtoWire.writer().writeSint(1, 0).writeInt(2, formId).toByteArray(), seqId);
+            }
             case 4233 -> sendPacket(out, 4234, ProtoWire.resultOkInt(), seqId); // VISIT_NEKO_NEW_FORM
             case 4235 -> sendPacket(out, 4236, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 0)).toByteArray(), seqId); // VISIT_CG
             case 4249 -> sendPacket(out, 4250, ProtoWire.resultOkInt(), seqId); // NEKO_STAY_HOME
@@ -2156,6 +2176,8 @@ public final class LobbyTcpServer {
         if (today.equals(last)) return;
         save.put("last_daily_reset_date", today);
         if (!last.isBlank()) {
+            int curDays = save.getInt("days", save.isFullTest() ? 7 : 1);
+            save.put("days", (long) (curDays + 1));
             save.put("neko_touch_used", new LinkedHashMap<>());
             save.put("daily_quest_progress", new LinkedHashMap<>());
             save.put("daily_quest_rewarded", new LinkedHashMap<>());

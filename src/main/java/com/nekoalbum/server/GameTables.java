@@ -121,6 +121,7 @@ public final class GameTables {
     public final Map<Integer, CostItem> danceRefreshCosts;
     public final Map<Integer, AlchemyRecipeCfg> alchemyRecipes;
     public final Map<Integer, Integer> creditRewardDropPkg;
+    public final Map<String, List<CostItem>> formQualityCosts;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -207,6 +208,7 @@ public final class GameTables {
         this.danceRefreshCosts = Collections.unmodifiableMap(loadDanceRefreshCosts());
         this.alchemyRecipes = Collections.unmodifiableMap(loadAlchemyRecipes());
         this.creditRewardDropPkg = Collections.unmodifiableMap(loadIdToIntCol("CreditReward.bytes", 3, 6));
+        this.formQualityCosts = Collections.unmodifiableMap(loadFormQualityCosts());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -1373,6 +1375,36 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load AlchemyConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, List<CostItem>> loadFormQualityCosts() {
+        Path path = tableDir.resolve("NekoFormQualityConfig.bytes");
+        Map<String, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 10);
+                if (v[1] > 0 && v[3] > 0) {
+                    List<CostItem> costs = new ArrayList<>(2);
+                    if (v[5] > 0 && v[6] > 0) costs.add(new CostItem(3, v[5], v[6]));
+                    if (v[7] > 0 && v[8] > 0) costs.add(new CostItem(v[7], v[7], v[8]));
+                    if (!costs.isEmpty()) res.put(v[1] + "_" + v[3], List.copyOf(costs));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load NekoFormQualityConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

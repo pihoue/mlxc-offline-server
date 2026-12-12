@@ -142,15 +142,19 @@ public final class PayloadBuilders {
                 .writeInt(13, 100)      // motivation
                 .writeInt(14, 0);       // is_injuryed
         int actCount = Math.min(6, tables.allDanceActionIds.size());
+        int defActLv = save.isFullTest() ? 100 : 1;
+        int defActProf = save.isFullTest() ? 100 : 0;
         for (int i = 0; i < actCount; i++) {
             w.writeMsg(17, ProtoWire.writer()
                     .writeInt(1, tables.allDanceActionIds.get(i))
-                    .writeInt(2, 100)
-                    .writeInt(3, 100)); // dance_action_container
+                    .writeInt(2, defActLv)
+                    .writeInt(3, defActProf)); // dance_action_container
         }
         List<Integer> nf = tables.nekoFashions.getOrDefault(typeId, List.of());
         if (!nf.isEmpty()) {
-            w.writeMsg(26, ProtoWire.writer().writeInt(1, nf.get(0)).writeInt(2, 5)); // form_info
+            int formId = nf.get(0);
+            int formQuality = save.getCounterMap("neko_form_quality", String.valueOf(formId), save.isFullTest() ? 3 : 1);
+            w.writeMsg(26, ProtoWire.writer().writeInt(1, formId).writeInt(2, formQuality)); // form_info
         }
         if (equipFetter > 0) {
             w.writeInt(36, equipFetter);
@@ -379,12 +383,19 @@ public final class PayloadBuilders {
 
         byte[] backpackBytes = buildBackpack(save);
 
+        int maxDailyTouch = 5;
+        int touchUsed = 0;
+        for (Long v : save.getCounterMapSnapshot("neko_touch_used").values()) {
+            if (v != null && v > 0) touchUsed += v.intValue();
+        }
+        int maxDailyGifts = tables.commonInt("DAY_GIFT_GIVE_COUNTS", 10);
+        int giftUsed = save.getCounterMap("daily_gift_used", "count", 0);
         ProtoWire.Writer limitNums = ProtoWire.writer()
-                .writeInt(1, 100)
-                .writeInt(2, 100)
+                .writeInt(1, save.isFullTest() ? 100 : 0)
+                .writeInt(2, save.isFullTest() ? 100 : 0)
                 .writeInt(3, 0)
-                .writeInt(4, 10)
-                .writeInt(5, 10)
+                .writeInt(4, Math.max(0, maxDailyTouch - touchUsed))
+                .writeInt(5, Math.max(0, maxDailyGifts - giftUsed))
                 .writeInt(6, 5)
                 .writeInt(7, 5)
                 .writeInt(8, zeroTime)
@@ -392,9 +403,9 @@ public final class PayloadBuilders {
                 .writeInt(10, 5);
 
         ProtoWire.Writer prayPower = ProtoWire.writer()
-                .writeInt(1, save.isFullTest() ? 999 : 100)
-                .writeInt(2, save.isFullTest() ? 999 : 100)
-                .writeInt(3, save.isFullTest() ? 99 : 1);
+                .writeInt(1, save.getInt("pray_power_cur", save.isFullTest() ? 999 : 0))
+                .writeInt(2, save.getInt("pray_power_total", save.isFullTest() ? 999 : 0))
+                .writeInt(3, save.getInt("pray_power_chip", save.isFullTest() ? 99 : 0));
 
         ProtoWire.Writer tutorialData = ProtoWire.writer().writeInt(1, tutorialSkip);
         for (int tid : save.getIntList("tutorial_ids", List.of())) {
@@ -524,6 +535,40 @@ public final class PayloadBuilders {
         for (int cgId : save.getUnlockedCgIds()) {
             player.writeMsg(46, ProtoWire.writer().writeInt(1, cgId).writeInt(2, 1));
         }
+
+        // Sync Secret Garden cooldowns (field 41)
+        ProtoWire.Writer gardenData = ProtoWire.writer().writeBool(1, true);
+        for (int bid : tables.gardenBlocks.keySet()) {
+            long readyAt = save.getLongCounterMap("garden_block_ready_at", String.valueOf(bid), 0L);
+            gardenData.writeMsg(3, ProtoWire.writer().writeInt(1, bid).writeInt(2, readyAt > now ? readyAt : 0L));
+        }
+        player.writeMsg(41, gardenData);
+
+        // Sync Food Workshop active slots (field 42)
+        ProtoWire.Writer foodData = ProtoWire.writer();
+        for (int wbId : new int[]{101, 102, 103}) {
+            ProtoWire.Writer wb = ProtoWire.writer().writeInt(1, wbId).writeInt(2, 0);
+            for (int slotId = 1; slotId <= 2; slotId++) {
+                String sk = wbId + "_" + slotId;
+                long readyAt = save.getLongCounterMap("food_slot_ready_at", sk, 0L);
+                int foodId = save.getCounterMap("food_slot_food_id", sk, 0);
+                long startAt = save.getLongCounterMap("food_slot_start_at", sk, 0L);
+                if (readyAt > 0L && foodId > 0) {
+                    wb.writeMsg(3, ProtoWire.writer().writeInt(1, slotId).writeInt(2, foodId).writeInt(3, startAt));
+                }
+            }
+            foodData.writeMsg(3, wb);
+        }
+        player.writeMsg(42, foodData);
+
+        // Sync Alchemy / Refine timer (field 44)
+        long alcReady = save.getLong("alchemy_ready_at", 0L);
+        long alcStart = save.getLong("alchemy_start_at", 0L);
+        ProtoWire.Writer refineData = ProtoWire.writer()
+                .writeSint(2, alcReady > now ? alcStart : 0L)
+                .writeSint(3, alcReady > now ? Math.max(0L, alcReady - alcStart) : 0L)
+                .writeBool(9, true);
+        player.writeMsg(44, refineData);
 
         return player.toByteArray();
     }
