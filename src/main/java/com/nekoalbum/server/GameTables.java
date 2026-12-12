@@ -103,6 +103,7 @@ public final class GameTables {
     public final Map<String, Integer> nekoStarCoinCosts;
     public final Map<String, List<CostItem>> fashionUpgradeCosts;
     public final Map<Integer, CostItem> employUnlockCosts;
+    public final Map<Integer, List<CostItem>> treasureActiveCosts;
     public final Map<String, List<CostItem>> treasureUpdateCosts;
     public final Map<String, List<CostItem>> fetterLevelCosts;
     public final Map<String, List<CostItem>> fetterStarCosts;
@@ -196,6 +197,7 @@ public final class GameTables {
         this.nekoStarCoinCosts = Collections.unmodifiableMap(loadNekoStarCoinCosts());
         this.fashionUpgradeCosts = Collections.unmodifiableMap(loadFashionUpgradeCosts());
         this.employUnlockCosts = Collections.unmodifiableMap(loadEmployUnlockCosts());
+        this.treasureActiveCosts = Collections.unmodifiableMap(loadTreasureActiveCosts());
         this.treasureUpdateCosts = Collections.unmodifiableMap(loadTreasureUpdateCosts());
         this.fetterLevelCosts = Collections.unmodifiableMap(loadFetterLevelCosts());
         this.fetterStarCosts = Collections.unmodifiableMap(loadFetterStarCosts());
@@ -1549,6 +1551,35 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load AssetsConvert.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, List<CostItem>> loadTreasureActiveCosts() {
+        Path path = tableDir.resolve("TreasureConfig.bytes");
+        Map<Integer, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 10);
+                List<CostItem> costs = new ArrayList<>(2);
+                if (v[5] > 0) costs.add(new CostItem(1, 1, v[5]));
+                if (v[6] > 0 && v[7] > 0) costs.add(new CostItem(3, v[6], v[7]));
+                if (!costs.isEmpty()) res.put(rid, List.copyOf(costs));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load TreasureConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

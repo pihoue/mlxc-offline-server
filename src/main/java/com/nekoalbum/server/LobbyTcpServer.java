@@ -890,11 +890,12 @@ public final class LobbyTcpServer {
             case 3355 -> { // NK_ASK_PVE_END_DANCE_PERFORMANCE_REQ (clear rewards already granted by 3353)
                 sendPacket(out, 3356, ProtoWire.resultOkInt(), seqId);
             }
-            case 3357 -> { // NK_GET_PVE_HOOK_REWARD_REQ (time-based idle accrual, min 60s, cap 24h)
+            case 3357 -> { // NK_GET_PVE_HOOK_REWARD_REQ (PVE_HOOK_REWARD_PERIOD=5min, cap 24h)
                 long lastClaim = save.getLong("pve_hook_last_claim", 0L);
+                long minPeriodSec = Math.max(60L, tables.commonInt("PVE_HOOK_REWARD_PERIOD", 5) * 60L);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 long elapsedSec = (lastClaim <= 0L) ? 3600L : Math.max(0L, now - lastClaim);
-                if (elapsedSec >= 60L) {
+                if (elapsedSec >= minPeriodSec) {
                     save.put("pve_hook_last_claim", now);
                     long minutes = Math.min(1440L, elapsedSec / 60L);
                     int passingId = save.getInt("pve_passing_id", tables.allPveLevelIds.get(0));
@@ -904,10 +905,21 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 3358, rsp.toByteArray(), seqId);
             }
-            case 3359 -> { // NK_SWEEP_PVE_LEVEL_REQ
+            case 3359 -> { // NK_SWEEP_PVE_LEVEL_REQ (require cleared level + catgirl HP cost)
                 int level = f.getInt(1, tables.allPveLevelIds.get(0));
                 int times = Math.max(1, Math.min(20, f.getInt(2, 1)));
                 List<Integer> nekos = f.getIntList(3);
+                int passingId = save.getInt("pve_passing_id", tables.allPveLevelIds.get(0));
+                if (!save.isFullTest() && level >= passingId) {
+                    sendPacket(out, 3360, ProtoWire.writer().writeInt(1, 1).writeInt(2, level).writeInt(3, 0).toByteArray(), seqId);
+                    break;
+                }
+                int hpCost = 20 * times;
+                long sweepUid = !nekos.isEmpty() ? (long) nekos.get(0) * 1000L + 1L : save.getLong("master_nekomm", 1001001L);
+                if (!consumeNekoHp(save, sweepUid, hpCost, now)) {
+                    sendPacket(out, 3360, ProtoWire.writer().writeInt(1, 1).writeInt(2, level).writeInt(3, 0).toByteArray(), seqId);
+                    break;
+                }
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, level).writeInt(3, times);
                 for (int nid : nekos) rsp.writeInt(4, nid);
                 GameTables.PveLevelCfg sweepCfg = tables.pveLevels.get(level);
@@ -1505,9 +1517,14 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 62002, ProtoWire.writer().writeSint(2, 0).toByteArray(), seqId);
             }
-            case 62003 -> { // TREASURE_ACTIVE_REQ (result=2)
+            case 62003 -> { // TREASURE_ACTIVE_REQ (TreasureConfig.bytes: coin + shard cost, result=2)
                 int tid = (int) f.getSint(2, 0);
-                if (tid > 0) {
+                if (tid > 0 && save.getCounterMap("treasure_active", String.valueOf(tid), 0) == 0) {
+                    List<GameTables.CostItem> costs = tables.treasureActiveCosts.get(tid);
+                    if (costs != null && !consumeCosts(save, costs)) {
+                        sendPacket(out, 62004, ProtoWire.writer().writeSint(1, tid).writeSint(2, 1).toByteArray(), seqId);
+                        break;
+                    }
                     save.setCounterMap("treasure_active", String.valueOf(tid), 1);
                     if (save.getCounterMap("treasure_level", String.valueOf(tid), 0) == 0) {
                         save.setCounterMap("treasure_level", String.valueOf(tid), 1);
@@ -1811,9 +1828,21 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 3374, rsp.toByteArray(), seqId);
             }
-            case 4321 -> sendPacket(out, 4322, ProtoWire.writer().writeInt(1, 0).writeInt(2, 10).writeInt(3, 0).toByteArray(), seqId); // SNOW_DANCE_CHALLENGE_TIME
-            case 4323 -> { // SNOW_DANCE_PERFORMANCE_REQ
+            case 4321 -> { // SNOW_DANCE_CHALLENGE_TIME (SNOWDANCING_CHALLENGE_NUM=5)
+                int maxSnow = tables.commonInt("SNOWDANCING_CHALLENGE_NUM", 5);
+                int usedSnow = save.getCounterMap("daily_snow_dance_used", "count", 0);
+                int remainSnow = Math.max(0, maxSnow - usedSnow);
+                sendPacket(out, 4322, ProtoWire.writer().writeInt(1, 0).writeInt(2, remainSnow).writeInt(3, 0).toByteArray(), seqId);
+            }
+            case 4323 -> { // SNOW_DANCE_PERFORMANCE_REQ (SNOWDANCING_CHALLENGE_NUM=5)
+                int maxSnow = tables.commonInt("SNOWDANCING_CHALLENGE_NUM", 5);
+                int usedSnow = save.getCounterMap("daily_snow_dance_used", "count", 0);
                 int levelId = f.getInt(1, 1);
+                if (usedSnow >= maxSnow) {
+                    sendPacket(out, 4324, ProtoWire.writer().writeInt(1, 1).writeInt(2, levelId).toByteArray(), seqId);
+                    break;
+                }
+                save.setCounterMap("daily_snow_dance_used", "count", usedSnow + 1);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, levelId);
                 List<byte[]> fInfos = f.getBytesList(3);
                 if (fInfos.isEmpty()) {
@@ -1920,7 +1949,17 @@ public final class LobbyTcpServer {
                 sendPacket(out, 3936, ProtoWire.resultOkSint(), seqId);
                 advanceEntrustByType(out, save, 49, 0, 1); // EQT_TRAVEL_ROUTE_GIFT
             }
-            case 3937 -> sendPacket(out, 3938, ProtoWire.resultOkSint(), seqId);
+            case 3937 -> { // NK_SPEEDUP_TRAVEL_ROUTE_GIFT_REQ (TRAVEL_GIFT_SPEEDUP_COST=50 diamonds, limit=5/day)
+                int limit = tables.commonInt("TRAVEL_GIFT_SPEED_TIMES_LIMIT", 5);
+                int used = save.getCounterMap("daily_travel_gift_speedup_used", "count", 0);
+                int cost = tables.commonInt("TRAVEL_GIFT_SPEEDUP_COST", 50);
+                if (used >= limit || !consumeCosts(save, List.of(new GameTables.CostItem(2, 2, cost)))) {
+                    sendPacket(out, 3938, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                save.setCounterMap("daily_travel_gift_speedup_used", "count", used + 1);
+                sendPacket(out, 3938, ProtoWire.resultOkSint(), seqId);
+            }
 
             // ---------- Alchemy Extended (4293..4300) & Random Plot (30201, 3111..3116) ----------
             case 4293 -> { // MATERIAL_PRODUCE_REQ (AlchemyConfig.bytes -> DropPackageConfig)
@@ -2396,6 +2435,8 @@ public final class LobbyTcpServer {
             save.put("daily_random_plot_used", new LinkedHashMap<>());
             save.put("daily_gift_used", new LinkedHashMap<>());
             save.put("daily_arena_dance_used", new LinkedHashMap<>());
+            save.put("daily_snow_dance_used", new LinkedHashMap<>());
+            save.put("daily_travel_gift_speedup_used", new LinkedHashMap<>());
             save.put("shop_bought", new LinkedHashMap<>());
             save.put("dance_class_refresh_count", 0L);
             save.put("work_refresh_left", (long) tables.commonInt("WORK_REFRESH_COUNT_MAX", 3));
