@@ -75,13 +75,18 @@ public final class PayloadBuilders {
     public byte[] buildFashionListRsp(LocalSave save, int nkId, int sceneId, boolean onlyWearing) {
         Set<Integer> wearing = new HashSet<>(save.getWearingFashions(nkId, sceneId));
         List<Integer> allFids = tables.nekoFashions.getOrDefault(nkId, List.of());
+        Set<Integer> unlocked = save.isFullTest() ? null : new HashSet<>(save.getIntList("unlocked_fashions", List.of()));
+        int defaultLv = save.isFullTest() ? 5 : 1;
         ProtoWire.Writer w = ProtoWire.writer().writeSint(1, 0);
-        for (int fid : allFids) {
+        for (int i = 0; i < allFids.size(); i++) {
+            int fid = allFids.get(i);
+            if (unlocked != null && i > 0 && !unlocked.contains(fid)) continue;
             if (onlyWearing && !wearing.contains(fid)) continue;
+            int lv = save.getCounterMap("fashion_level", String.valueOf(fid), defaultLv);
             ProtoWire.Writer fi = ProtoWire.writer()
                     .writeInt(1, fid)
                     .writeInt(2, wearing.contains(fid) ? 1 : 0)
-                    .writeInt(3, 5);
+                    .writeInt(3, lv);
             w.writeMsg(2, fi);
         }
         w.writeInt(3, nkId).writeInt(4, sceneId);
@@ -119,14 +124,16 @@ public final class PayloadBuilders {
         List<Integer> allFashions = tables.nekoFashions.getOrDefault(typeId, List.of());
         if (save.isFullTest()) {
             for (int fid : allFashions) {
-                w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, 5)); // own_fashion
+                int flv = save.getCounterMap("fashion_level", String.valueOf(fid), 5);
+                w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, flv)); // own_fashion
             }
         } else {
             Set<Integer> unlockedFashions = new HashSet<>(save.getIntList("unlocked_fashions", List.of()));
             for (int i = 0; i < allFashions.size(); i++) {
                 int fid = allFashions.get(i);
                 if (i == 0 || unlockedFashions.contains(fid)) {
-                    w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, 1)); // own_fashion
+                    int flv = save.getCounterMap("fashion_level", String.valueOf(fid), 1);
+                    w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, flv)); // own_fashion
                 }
             }
         }

@@ -44,6 +44,12 @@ public final class GameTables {
 
     public record GashaponMachineCfg(int id, int nekoId, int ticketPropId, int ticketCount) {}
 
+    public record CostItem(int type, int param, int count) {}
+
+    public record PveLevelCfg(int id, int firstRt1, int firstRp1, int firstRc1,
+                              int firstRt2, int firstRp2, int firstRc2,
+                              int clearCoin, int dropPropId) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -69,6 +75,16 @@ public final class GameTables {
     public final List<Integer> allDanceCourseIds;
     public final Map<Integer, DanceSeatCfg> danceSeats;
     public final Map<Integer, GashaponMachineCfg> gashaponMachines;
+    public final Map<Integer, Integer> giftFavorValues;
+    public final Map<String, Integer> nekoStarCoinCosts;
+    public final Map<String, List<CostItem>> fashionUpgradeCosts;
+    public final Map<Integer, CostItem> employUnlockCosts;
+    public final Map<String, List<CostItem>> treasureUpdateCosts;
+    public final Map<String, List<CostItem>> fetterLevelCosts;
+    public final Map<String, List<CostItem>> fetterStarCosts;
+    public final Map<Integer, List<CostItem>> buildUnlockCosts;
+    public final Map<Integer, List<CostItem>> buildScienceCosts;
+    public final Map<Integer, PveLevelCfg> pveLevels;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -127,6 +143,16 @@ public final class GameTables {
         this.allDanceCourseIds = List.copyOf(loadTableIds("DanceClassCourseConfig.bytes"));
         this.danceSeats = Collections.unmodifiableMap(loadDanceSeats());
         this.gashaponMachines = Collections.unmodifiableMap(loadGashaponMachines());
+        this.giftFavorValues = Collections.unmodifiableMap(loadGiftFavorValues());
+        this.nekoStarCoinCosts = Collections.unmodifiableMap(loadNekoStarCoinCosts());
+        this.fashionUpgradeCosts = Collections.unmodifiableMap(loadFashionUpgradeCosts());
+        this.employUnlockCosts = Collections.unmodifiableMap(loadEmployUnlockCosts());
+        this.treasureUpdateCosts = Collections.unmodifiableMap(loadTreasureUpdateCosts());
+        this.fetterLevelCosts = Collections.unmodifiableMap(loadFetterLevelCosts());
+        this.fetterStarCosts = Collections.unmodifiableMap(loadFetterStarCosts());
+        this.buildUnlockCosts = Collections.unmodifiableMap(loadBuildUnlockCosts());
+        this.buildScienceCosts = Collections.unmodifiableMap(loadBuildScienceCosts());
+        this.pveLevels = Collections.unmodifiableMap(loadPveLevels());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -585,6 +611,310 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load GashaponMachinesConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, Integer> loadGiftFavorValues() {
+        Path path = tableDir.resolve("PropsConfig.bytes");
+        Map<Integer, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                if (v[4] == 4 && v[19] > 0) {
+                    res.put(rid, v[19]);
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load gift favor values from PropsConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, Integer> loadNekoStarCoinCosts() {
+        Path path = tableDir.resolve("NekoLevelConfig.bytes");
+        Map<String, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 8);
+                if (v[1] > 0 && v[2] > 0 && v[4] > 0) {
+                    res.put(v[1] + "_" + v[2], v[4]);
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load NekoLevelConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, List<CostItem>> loadFashionUpgradeCosts() {
+        Path path = tableDir.resolve("FashionLevelConfig.bytes");
+        Map<String, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 16);
+                if (v[1] > 0 && v[2] > 0) {
+                    List<CostItem> costs = new ArrayList<>(2);
+                    if (v[4] > 0 && v[5] > 0) costs.add(new CostItem(3, v[4], v[5]));
+                    if (v[12] > 0 && v[13] > 0) costs.add(new CostItem(v[12], v[12], v[13]));
+                    res.put(v[1] + "_" + v[2], List.copyOf(costs));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load FashionLevelConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, CostItem> loadEmployUnlockCosts() {
+        Path path = tableDir.resolve("EmployConfig.bytes");
+        Map<Integer, CostItem> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 6);
+                if (v[2] > 0 && v[3] > 0) {
+                    res.put(rid, new CostItem(v[2], v[2], v[3]));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load EmployConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, List<CostItem>> loadTreasureUpdateCosts() {
+        Path path = tableDir.resolve("TreasureUpdateConfig.bytes");
+        Map<String, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 10);
+                if (v[1] > 0 && v[2] > 0) {
+                    List<CostItem> costs = new ArrayList<>(2);
+                    if (v[3] > 0 && v[5] > 0) costs.add(new CostItem(v[3], v[4] > 0 ? v[4] : v[3], v[5]));
+                    if (v[6] > 0 && v[8] > 0) costs.add(new CostItem(v[6], v[7] > 0 ? v[7] : v[6], v[8]));
+                    res.put(v[1] + "_" + v[2], List.copyOf(costs));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load TreasureUpdateConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, List<CostItem>> loadFetterLevelCosts() {
+        Path path = tableDir.resolve("FetterLevelConfig.bytes");
+        Map<String, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 12);
+                if (v[2] > 0 && v[3] > 0) {
+                    String key = v[2] + "_" + v[3];
+                    if (!res.containsKey(key)) {
+                        List<CostItem> costs = new ArrayList<>(2);
+                        if (v[5] > 0 && v[7] > 0) costs.add(new CostItem(v[5], v[6] > 0 ? v[6] : v[5], v[7]));
+                        if (v[8] > 0 && v[9] > 0) costs.add(new CostItem(v[8], v[8], v[9]));
+                        res.put(key, List.copyOf(costs));
+                    }
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load FetterLevelConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, List<CostItem>> loadFetterStarCosts() {
+        Path path = tableDir.resolve("FetterStarConfig.bytes");
+        Map<String, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 18);
+                if (v[1] > 0 && v[2] > 0) {
+                    List<CostItem> costs = new ArrayList<>(3);
+                    if (v[9] > 0 && v[11] > 0) costs.add(new CostItem(v[9], v[10] > 0 ? v[10] : v[9], v[11]));
+                    if (v[12] > 0 && v[14] > 0) costs.add(new CostItem(v[12], v[13] > 0 ? v[13] : v[12], v[14]));
+                    if (v[15] > 0 && v[16] > 0) costs.add(new CostItem(v[15], v[15], v[16]));
+                    res.put(v[1] + "_" + v[2], List.copyOf(costs));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load FetterStarConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, List<CostItem>> loadBuildUnlockCosts() {
+        Path path = tableDir.resolve("BuildConfig.bytes");
+        Map<Integer, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 26);
+                List<CostItem> costs = new ArrayList<>(3);
+                if (v[16] > 0 && v[18] > 0) costs.add(new CostItem(v[16], v[17] > 0 ? v[17] : v[16], v[18]));
+                if (v[19] > 0 && v[21] > 0) costs.add(new CostItem(v[19], v[20] > 0 ? v[20] : v[19], v[21]));
+                if (v[22] > 0 && v[24] > 0) costs.add(new CostItem(v[22], v[23] > 0 ? v[23] : v[22], v[24]));
+                res.put(rid, List.copyOf(costs));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load BuildConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, List<CostItem>> loadBuildScienceCosts() {
+        Path path = tableDir.resolve("BuildScience.bytes");
+        Map<Integer, List<CostItem>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                List<CostItem> costs = new ArrayList<>(3);
+                if (v[14] > 0 && v[16] > 0) costs.add(new CostItem(v[14], v[15] > 0 ? v[15] : v[14], v[16]));
+                if (v[17] > 0 && v[19] > 0) costs.add(new CostItem(v[17], v[18] > 0 ? v[18] : v[17], v[19]));
+                if (v[20] > 0 && v[22] > 0) costs.add(new CostItem(v[20], v[21] > 0 ? v[21] : v[20], v[22]));
+                res.put(rid, List.copyOf(costs));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load BuildScience.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, PveLevelCfg> loadPveLevels() {
+        Path path = tableDir.resolve("res_dance_pve_level_config.bytes");
+        Map<Integer, PveLevelCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 62);
+                int fRt1 = v[36] > 0 ? v[36] : 0;
+                int fRp1 = fRt1;
+                int fRc1 = v[37] > 0 ? v[37] : 0;
+                int fRt2 = 0, fRp2 = 0, fRc2 = 0;
+                if (v[38] == 3 && v[39] > 0 && v[40] > 0) {
+                    fRt2 = 3; fRp2 = v[39]; fRc2 = v[40];
+                } else if (v[39] > 0 && v[40] > 0) {
+                    fRt2 = v[39]; fRp2 = v[39]; fRc2 = v[40];
+                }
+                int clearCoin = v[53] > 0 ? v[53] : 40;
+                int dropProp = (v[58] == 3 && v[59] > 0) ? v[59] : 0;
+                res.put(rid, new PveLevelCfg(rid, fRt1, fRp1, fRc1, fRt2, fRp2, fRc2, clearCoin, dropProp));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load res_dance_pve_level_config.bytes: " + ex.getMessage());
         }
         return res;
     }
