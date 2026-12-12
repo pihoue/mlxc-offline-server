@@ -208,10 +208,15 @@ public final class LobbyTcpServer {
             case 50101 -> sendPacket(out, 50102, ProtoWire.resultOkInt(), seqId); // NK_CODE_REPAIR_REQ
 
             // ---------- Catgirl Room, Touch, Travel, Hatch & Cattery ----------
-            case 3001 -> { // NK_CAT_HATCH_REQ
+            case 3001 -> { // NK_CAT_HATCH_REQ (require active cattery slot state != CS_IDLE)
                 int catteryId = (int) f.getSint(1, 0);
                 if (catteryId < 0) catteryId = 0;
                 String ck = String.valueOf(catteryId);
+                int curState = save.getCounterMap("cattery_state", ck, 0);
+                if (curState == 0) {
+                    sendPacket(out, 3002, ProtoWire.writer().writeBytes(2, builders.buildCattery(catteryId, 0, 0, 0, 0)).writeInt(4, 0).toByteArray(), seqId);
+                    break;
+                }
                 int catTypeId = save.getCounterMap("cattery_type", ck, 1010);
                 long endT = save.getLongCounterMap("cattery_end_time", ck, 0L);
                 if (endT > now) {
@@ -238,10 +243,18 @@ public final class LobbyTcpServer {
                 sendPacket(out, 1999, builders.buildPlayerDataSyncNekomms(save), 0);
                 advanceEntrustByType(out, save, 47, 0, 1); // EQT_CATTERY_REWARD
             }
-            case 3003 -> { // NK_CAT_FEED_REQ
+            case 3003 -> { // NK_CAT_FEED_REQ (require idle cattery slot + non-empty food)
                 int catteryId = (int) f.getSint(1, 0);
                 if (catteryId < 0) catteryId = 0;
                 String ck = String.valueOf(catteryId);
+                int curState = save.getCounterMap("cattery_state", ck, 0);
+                if (curState != 0) {
+                    int tid = save.getCounterMap("cattery_type", ck, 1010);
+                    long curEnd = save.getLongCounterMap("cattery_end_time", ck, 0L);
+                    int curDur = save.getCounterMap("cattery_duration", ck, 2250);
+                    sendPacket(out, 3004, ProtoWire.writer().writeBytes(1, builders.buildCattery(catteryId, curState, tid, curEnd, curDur)).toByteArray(), seqId);
+                    break;
+                }
                 int defaultCnt = defaultPropCount(save);
                 int hatchDuration = 2250; // FeedPropsConfig default (37m 30s)
                 List<int[]> feedProps = new ArrayList<>();
@@ -258,7 +271,7 @@ public final class LobbyTcpServer {
                         feedProps.add(new int[]{pid, cnt});
                     }
                 }
-                if (!hasEnoughFood) {
+                if (!hasEnoughFood || feedProps.isEmpty()) {
                     sendPacket(out, 3004, ProtoWire.writer().writeBytes(1, builders.buildCattery(catteryId, 0, 0, 0, 0)).toByteArray(), seqId);
                     break;
                 }
@@ -449,10 +462,29 @@ public final class LobbyTcpServer {
             }
 
             // ---------- Entrust Quest Rewards (3503/3504) ----------
-            case 3503 -> { // NK_QUEST_ENTRUST_RECEIVE_REWARD_REQ
+            case 3503 -> { // NK_QUEST_ENTRUST_RECEIVE_REWARD_REQ (prevent duplicate claim + verify subtasks for fresh_new)
                 int qid = f.getInt(1, save.getEntrustQuestId());
                 if (qid <= 0) qid = save.getEntrustQuestId();
+                if (save.getIntList("entrust_finished_quests", List.of()).contains(qid)) {
+                    sendPacket(out, 3504, ProtoWire.writer().writeSint(1, 1).writeInt(2, qid).toByteArray(), seqId);
+                    break;
+                }
                 GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
+                if (!save.isFullTest() && cfg != null && !cfg.subTaskIds().isEmpty()) {
+                    boolean allDone = true;
+                    for (int subId : cfg.subTaskIds()) {
+                        GameTables.SubEntrustQuestCfg sc = tables.subEntrustQuests.get(subId);
+                        int target = (sc != null && sc.param2() > 0) ? sc.param2() : 1;
+                        if (save.getEntrustSubProgress(subId) < target) {
+                            allDone = false;
+                            break;
+                        }
+                    }
+                    if (!allDone) {
+                        sendPacket(out, 3504, ProtoWire.writer().writeSint(1, 1).writeInt(2, qid).toByteArray(), seqId);
+                        break;
+                    }
+                }
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, qid);
                 if (cfg != null) {
                     grantEntrustReward(save, rsp, cfg.rt1(), cfg.rp1(), cfg.rc1());
@@ -1122,7 +1154,11 @@ public final class LobbyTcpServer {
             }
 
             // ---------- Workshops: Alchemy (4201..4214), Garden (63001..63004), Food (64001..64006) ----------
-            case 4201 -> { // NK_REFINE_PRODUCE_REQ
+            case 4201 -> { // NK_REFINE_PRODUCE_REQ (prevent busy overwrite + empty input + REFINE_NEKO_HP_RATE=50)
+                if (save.getLong("alchemy_ready_at", 0L) > now) {
+                    sendPacket(out, 4202, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
                 int times = Math.max(0, (int) f.getSint(2, 0));
                 int defaultCnt = defaultPropCount(save);
                 List<int[]> inputs = new ArrayList<>();
@@ -1139,7 +1175,9 @@ public final class LobbyTcpServer {
                         inputs.add(new int[]{pid, cnt});
                     }
                 }
-                if (!enough) {
+                int refineHp = tables.commonInt("REFINE_NEKO_HP_RATE", 50);
+                long masterUid = save.getLong("master_nekomm", 1014001L);
+                if (!enough || inputs.isEmpty() || !consumeNekoHp(save, masterUid, refineHp, now)) {
                     sendPacket(out, 4202, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
                     break;
                 }
@@ -1183,7 +1221,7 @@ public final class LobbyTcpServer {
                 sendPacket(out, 4212, ProtoWire.resultOkSint(), seqId);
             }
             case 4213 -> sendPacket(out, 4214, ProtoWire.writer().writeSint(1, 0).writeSint(2, 0).toByteArray(), seqId);
-            case 63001 -> { // GARDEN_COLLECT_REQ
+            case 63001 -> { // GARDEN_COLLECT_REQ (cooldown + GARDEN_NEKO_HP_RATE=50 & MOTIVATION_RATE=15)
                 int blockId = Math.max(1, f.getInt(1, 1));
                 String bk = String.valueOf(blockId);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
@@ -1191,6 +1229,14 @@ public final class LobbyTcpServer {
                 GameTables.GardenBlockCfg bcfg = tables.gardenBlocks.get(blockId);
                 int cdSec = bcfg != null ? bcfg.cooldownSec() : tables.commonInt("GARDEN_NEKO_WORK_TIME", 2700);
                 if (readyAt == 0L || now >= readyAt) {
+                    long masterUid = save.getLong("master_nekomm", 1014001L);
+                    int gardenHp = tables.commonInt("GARDEN_NEKO_HP_RATE", 50);
+                    int gardenMot = tables.commonInt("GARDEN_NEKO_MOTIVATION_RATE", 15);
+                    if (!consumeNekoHp(save, masterUid, gardenHp, now)) {
+                        sendPacket(out, 63002, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                        break;
+                    }
+                    consumeNekoMotivation(save, masterUid, gardenMot);
                     save.setLongCounterMap("garden_block_ready_at", bk, now + cdSec);
                     if (bcfg != null) {
                         grantReward(save, rsp, 2, bcfg.rt(), bcfg.rp(), bcfg.rc());
@@ -1202,16 +1248,29 @@ public final class LobbyTcpServer {
             }
             case 63003 -> sendPacket(out, 63004, ProtoWire.resultOkSint(), seqId);
             case 64001 -> sendPacket(out, 64002, ProtoWire.resultOkSint(), seqId);
-            case 64003 -> { // PRODUCE_FOOD_WORKSHOP_FOOD_REQ
+            case 64003 -> { // PRODUCE_FOOD_WORKSHOP_FOOD_REQ (prevent busy overwrite + COOKHOUSE_NEKO_HP/MOTIVATION_RATE)
                 int wbId = f.getInt(1, 101);
                 int slotId = f.getInt(2, 1);
                 int foodId = f.getInt(3, 1001);
                 String sk = wbId + "_" + slotId;
-                GameTables.FoodProduceCfg fcfg = tables.foodProduces.get(foodId);
-                if (fcfg != null && !fcfg.costs().isEmpty() && !consumeCosts(save, fcfg.costs())) {
+                if (save.getLongCounterMap("food_slot_ready_at", sk, 0L) > now) {
                     sendPacket(out, 64004, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
                     break;
                 }
+                long masterUid = save.getLong("master_nekomm", 1014001L);
+                int cookHp = tables.commonInt("COOKHOUSE_NEKO_HP_RATE", 50);
+                int cookMot = tables.commonInt("COOKHOUSE_NEKO_MOTIVATION_RATE", 5);
+                GameTables.FoodProduceCfg fcfg = tables.foodProduces.get(foodId);
+                if (!consumeNekoHp(save, masterUid, cookHp, now)) {
+                    sendPacket(out, 64004, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                if (fcfg != null && !fcfg.costs().isEmpty() && !consumeCosts(save, fcfg.costs())) {
+                    restoreNekoHp(save, masterUid, cookHp, now);
+                    sendPacket(out, 64004, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                consumeNekoMotivation(save, masterUid, cookMot);
                 int durSec = fcfg != null ? fcfg.durationSec() : tables.commonInt("COOKHOUSE_NEKO_WORK_TIME", 3600);
                 int dropPkgId = fcfg != null ? fcfg.dropPkgId() : 400001;
                 save.setLongCounterMap("food_slot_ready_at", sk, now + durSec);
@@ -1386,10 +1445,13 @@ public final class LobbyTcpServer {
             case 62107 -> sendPacket(out, 62108, ProtoWire.writer().writeInt(1, f.getInt(1, 1001)).toByteArray(), seqId);
 
             // ---------- Liuli Grocery Shop Events, Suit-Up, Quests, Treasures & Work/Employ ----------
-            case 4215 -> { // NK_SUIT_UP_REQ
+            case 4215 -> { // NK_SUIT_UP_REQ (filter to owned fashions for fresh_new)
                 int nkId = f.getInt(3, 1001);
-                List<Integer> fids = f.getIntList(2);
-                if (!fids.isEmpty()) save.setWearingFashions(nkId, 1, fids);
+                List<Integer> filtered = new ArrayList<>();
+                for (int fid : f.getIntList(2)) {
+                    if (isFashionOwned(save, nkId, fid)) filtered.add(fid);
+                }
+                if (!filtered.isEmpty()) save.setWearingFashions(nkId, 1, filtered);
                 sendPacket(out, 4216, ProtoWire.resultOkInt(), seqId);
                 advanceEntrustByType(out, save, 25, nkId, 1); // EQT_NEKO_SUIT_UP
             }
@@ -1510,8 +1572,7 @@ public final class LobbyTcpServer {
                 int ticksCount = Math.max(1, duration / interval);
                 int fullEarn = Math.max(earnPerTick, ticksCount * earnPerTick);
                 int hpCost = wcfg != null && wcfg.energyPerTick() > 0 ? wcfg.energyPerTick() * ticksCount : 50;
-                long masterUid = save.getLong("master_nekomm", 1014001L);
-                if (!consumeNekoHp(save, masterUid, hpCost, now)) {
+                if (!consumePlayerHp(save, hpCost, now)) {
                     sendPacket(out, 3262, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
@@ -2578,6 +2639,35 @@ public final class LobbyTcpServer {
         String uk = String.valueOf(uid);
         int cur = save.getCounterMap("neko_motivation", uk, maxMot);
         save.setCounterMap("neko_motivation", uk, Math.min(maxMot, cur + add));
+    }
+
+    private void consumeNekoMotivation(LocalSave save, long uid, int cost) {
+        if (cost <= 0) return;
+        int maxMot = tables.commonInt("NEKO_MOTIVATION_MAX_VALUE", 200);
+        String uk = String.valueOf(uid);
+        int cur = save.getCounterMap("neko_motivation", uk, maxMot);
+        save.setCounterMap("neko_motivation", uk, Math.max(0, cur - cost));
+    }
+
+    private boolean consumePlayerHp(LocalSave save, int cost, long now) {
+        if (cost <= 0) return true;
+        int maxHp = tables.commonInt("PLAYER_BORN_HP_LIMIT", 2000);
+        int circle = Math.max(1, tables.commonInt("PLAYER_HP_RECORER_UINT_CIRCLE_TIME", 200));
+        int add = Math.max(1, tables.commonInt("PLAYER_HP_RECORER_UINT_CIRCLE_COUNT", 5));
+        int curHp = save.getInt("player_hp", maxHp);
+        long ts = save.getLong("player_hp_ts", 0L);
+        if (curHp < maxHp && ts > 0L && now > ts) {
+            long ticks = (now - ts) / circle;
+            if (ticks > 0L) {
+                curHp = (int) Math.min(maxHp, curHp + ticks * add);
+                ts += ticks * circle;
+            }
+        }
+        if (curHp < cost) return false;
+        int nextHp = curHp - cost;
+        save.put("player_hp", (long) nextHp);
+        save.put("player_hp_ts", (curHp >= maxHp || ts <= 0L) ? now : ts);
+        return true;
     }
 
     private void ensureDailyReset(LocalSave save) {

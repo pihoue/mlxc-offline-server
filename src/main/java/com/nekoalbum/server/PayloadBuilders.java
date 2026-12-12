@@ -359,10 +359,33 @@ public final class PayloadBuilders {
         int fullEarn = rt[3];
         int maxRefresh = tables.commonInt("WORK_REFRESH_COUNT_MAX", 3);
         int refreshLeft = save.getInt("work_refresh_left", maxRefresh);
+        int maxPlayerHp = tables.commonInt("PLAYER_BORN_HP_LIMIT", 2000);
+        int pCircle = Math.max(1, tables.commonInt("PLAYER_HP_RECORER_UINT_CIRCLE_TIME", 200));
+        int pAdd = Math.max(1, tables.commonInt("PLAYER_HP_RECORER_UINT_CIRCLE_COUNT", 5));
+        int curPlayerHp = save.getInt("player_hp", maxPlayerHp);
+        long pTs = save.getLong("player_hp_ts", 0L);
+        int remainRecover = 0;
+        if (curPlayerHp < maxPlayerHp) {
+            if (pTs > 0L && now > pTs) {
+                long ticks = (now - pTs) / pCircle;
+                if (ticks > 0L) {
+                    curPlayerHp = (int) Math.min(maxPlayerHp, curPlayerHp + ticks * pAdd);
+                    pTs += ticks * pCircle;
+                    save.put("player_hp", (long) curPlayerHp);
+                    save.put("player_hp_ts", pTs);
+                }
+            } else if (pTs <= 0L) {
+                pTs = now;
+                save.put("player_hp_ts", pTs);
+            }
+            if (curPlayerHp < maxPlayerHp) {
+                remainRecover = (int) Math.max(1L, pCircle - Math.max(0L, now - pTs));
+            }
+        }
         ProtoWire.Writer w = ProtoWire.writer()
-                .writeInt(1, 100)
-                .writeInt(2, 100)
-                .writeInt(3, 0)
+                .writeInt(1, curPlayerHp)
+                .writeInt(2, maxPlayerHp)
+                .writeInt(3, remainRecover)
                 .writeInt(4, workState)
                 .writeInt(5, remain)
                 .writeInt(6, accrued);
@@ -406,17 +429,19 @@ public final class PayloadBuilders {
         }
         int maxDailyGifts = tables.commonInt("DAY_GIFT_GIVE_COUNTS", 10);
         int giftUsed = save.getCounterMap("daily_gift_used", "count", 0);
+        int arLimit = tables.commonInt("ARPHOTO_REWARD_MAX", 3);
+        int sendPhotoLimit = tables.commonInt("GIVE_TRAVEL_PHOTOS_LIMIT", 10);
         ProtoWire.Writer limitNums = ProtoWire.writer()
                 .writeInt(1, save.isFullTest() ? 100 : 0)
                 .writeInt(2, save.isFullTest() ? 100 : 0)
                 .writeInt(3, 0)
                 .writeInt(4, Math.max(0, maxDailyTouch - touchUsed))
                 .writeInt(5, Math.max(0, maxDailyGifts - giftUsed))
-                .writeInt(6, 5)
-                .writeInt(7, 5)
+                .writeInt(6, arLimit)
+                .writeInt(7, arLimit)
                 .writeInt(8, zeroTime)
                 .writeInt(9, now)
-                .writeInt(10, 5);
+                .writeInt(10, sendPhotoLimit);
 
         ProtoWire.Writer prayPower = ProtoWire.writer()
                 .writeInt(1, save.getInt("pray_power_cur", save.isFullTest() ? 999 : 0))
@@ -433,9 +458,11 @@ public final class PayloadBuilders {
         for (int pid : completedPlots) {
             plotComp.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, now));
         }
-        ProtoWire.Writer preparePlotMan = ProtoWire.writer().writeInt(1, 0).writeInt(2, 10001);
-        ProtoWire.Writer preparePlotWoman = ProtoWire.writer().writeInt(1, 1).writeInt(2, 20001);
-        ProtoWire.Writer preparePlotNone = ProtoWire.writer().writeInt(1, 2).writeInt(2, 10001);
+        int manStartPlot = tables.commonInt("NOVICE_GUIDE_MAN_START_PLOTID", 10001);
+        int womanStartPlot = tables.commonInt("NOVICE_GUIDE_WOMAN_START_PLOTID", 20004);
+        ProtoWire.Writer preparePlotMan = ProtoWire.writer().writeInt(1, 0).writeInt(2, manStartPlot);
+        ProtoWire.Writer preparePlotWoman = ProtoWire.writer().writeInt(1, 1).writeInt(2, womanStartPlot);
+        ProtoWire.Writer preparePlotNone = ProtoWire.writer().writeInt(1, 2).writeInt(2, manStartPlot);
 
         byte[] entrustQuestsBytes = buildEntrustQuestData(save);
 
@@ -450,14 +477,14 @@ public final class PayloadBuilders {
         }
 
         List<Integer> signedDays = save.getIntList("sign_in_days", List.of());
-        ProtoWire.Writer signInData = ProtoWire.writer().writeBool(1, false);
+        ProtoWire.Writer signInData = ProtoWire.writer().writeBool(1, signedDays.size() >= 7);
         for (int d = 1; d <= 7; d++) {
             signInData.writeMsg(2, ProtoWire.writer().writeInt(1, d).writeBool(2, signedDays.contains(d)));
         }
 
         List<Integer> cumSignedDays = save.getIntList("cumulative_sign_in_days", List.of());
         ProtoWire.Writer cumulativeSignIn = ProtoWire.writer()
-                .writeBool(1, false)
+                .writeBool(1, cumSignedDays.size() >= 7)
                 .writeInt(2, Math.max(days, 1));
         for (int d : cumSignedDays) cumulativeSignIn.writeInt(3, d);
 
