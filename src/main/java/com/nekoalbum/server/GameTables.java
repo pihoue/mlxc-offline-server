@@ -135,6 +135,7 @@ public final class GameTables {
     public final Map<Integer, CatGodRewardCfg> catGodRewards;
     public final Map<Integer, PropEffectCfg> propEffects;
     public final Map<Integer, AssetsConvertCfg> assetsConvert;
+    public final Map<Integer, Integer> danceSegmentCoins;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -229,6 +230,7 @@ public final class GameTables {
         this.catGodRewards = Collections.unmodifiableMap(loadCatGodRewards());
         this.propEffects = Collections.unmodifiableMap(loadPropEffects());
         this.assetsConvert = Collections.unmodifiableMap(loadAssetsConvert());
+        this.danceSegmentCoins = Collections.unmodifiableMap(loadIdToIntCol("DanceSegmentConfig.bytes", 15, 18));
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
