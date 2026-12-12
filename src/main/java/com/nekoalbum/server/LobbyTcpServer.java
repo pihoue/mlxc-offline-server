@@ -584,18 +584,54 @@ public final class LobbyTcpServer {
             }
 
             // ---------- Items, Gashapon & Shops ----------
-            case 3193 -> { // NK_ITEM_USE_REQ
-                int propId = f.getInt(1, 0);
-                int count = Math.max(1, f.getInt(2, 1));
+            case 3193 -> { // NK_ITEM_USE_REQ (nk_item_use_req: repeated player_prop_item specs = 1; uint64 neko_uid = 2)
+                List<byte[]> specBytes = f.getBytesList(1);
+                long targetNekoUid = f.getLong(2, 0L);
+                if (targetNekoUid <= 0L) targetNekoUid = save.getLong("master_nekomm", 1001001L);
                 int defaultCnt = defaultPropCount(save);
-                if (propId > 0) {
-                    if (save.getPropCount(propId, defaultCnt) < count) {
-                        sendPacket(out, 3194, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
-                        break;
+                List<int[]> toUse = new ArrayList<>();
+                boolean enough = true;
+                for (byte[] sb : specBytes) {
+                    ProtoWire.DecodedFields pf = ProtoWire.decode(sb);
+                    int pid = pf.getInt(2, 0);
+                    int cnt = Math.max(1, pf.getInt(3, 1));
+                    if (pid > 0) {
+                        if (save.getPropCount(pid, defaultCnt) < cnt) {
+                            enough = false;
+                            break;
+                        }
+                        toUse.add(new int[]{pid, cnt});
                     }
-                    save.consumeProp(propId, count, defaultCnt);
                 }
-                sendPacket(out, 3194, ProtoWire.resultOkInt(), seqId);
+                if (!enough || toUse.isEmpty()) {
+                    sendPacket(out, 3194, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
+                for (int[] item : toUse) {
+                    int pid = item[0], cnt = item[1];
+                    save.consumeProp(pid, cnt, defaultCnt);
+                    GameTables.PropEffectCfg eff = tables.propEffects.get(pid);
+                    if (eff != null) {
+                        if (eff.effectType() == 6) { // IT_HP recovery
+                            restoreNekoHp(save, targetNekoUid, eff.effectParam() * cnt, now);
+                        } else if (eff.effectType() == 7) { // IT_MOTIVATION recovery
+                            restoreNekoMotivation(save, targetNekoUid, eff.effectParam() * cnt);
+                        } else if (eff.effectType() == 2) { // Gift pack / drop package
+                            for (int t = 0; t < cnt; t++) {
+                                GameTables.CostItem rolled = tables.rollPropGenGroup(eff.effectParam());
+                                if (rolled != null) {
+                                    grantReward(save, rsp, 2, rolled.type(), rolled.param(), rolled.count());
+                                } else {
+                                    for (GameTables.CostItem d : tables.rollDropPackage(eff.effectParam())) {
+                                        grantReward(save, rsp, 2, d.type(), d.param(), d.count());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                sendPacket(out, 3194, rsp.toByteArray(), seqId);
             }
             case 3211 -> { // NK_GET_SHOP_REQ
                 int shopType = f.getInt(1, 1);
@@ -851,15 +887,8 @@ public final class LobbyTcpServer {
                 advanceEntrustByType(out, save, 3, targetId, 1); // EQT_PVE_LEVEL
                 advanceDailyQuestByType(save, 2, 1);             // DQT_EXPERIENCE
             }
-            case 3355 -> {
-                int boxId = f.getInt(1, 1);
-                String bk = "3355_" + boxId;
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                if (save.getCounterMap("pve_box_claimed", bk, 0) == 0) {
-                    save.setCounterMap("pve_box_claimed", bk, 1);
-                    grantReward(save, rsp, 2, 1, 1, 1000);
-                }
-                sendPacket(out, 3356, rsp.toByteArray(), seqId);
+            case 3355 -> { // NK_ASK_PVE_END_DANCE_PERFORMANCE_REQ (clear rewards already granted by 3353)
+                sendPacket(out, 3356, ProtoWire.resultOkInt(), seqId);
             }
             case 3357 -> { // NK_GET_PVE_HOOK_REWARD_REQ (time-based idle accrual, min 60s, cap 24h)
                 long lastClaim = save.getLong("pve_hook_last_claim", 0L);
@@ -1916,8 +1945,15 @@ public final class LobbyTcpServer {
                     sendPacket(out, 4294, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
-                for (int[] m : mats) save.consumeProp(m[0], m[1], defaultCnt);
                 GameTables.AlchemyRecipeCfg rcfg = tables.alchemyRecipes.get(recipeId);
+                int supNeko = f.getInt(1, 0);
+                long nekoUid = supNeko >= 1000 ? (long) supNeko * 1000L + 1L : save.getLong("master_nekomm", 1001001L);
+                int hpCost = (rcfg != null && rcfg.hpReduce() > 0 ? rcfg.hpReduce() : 60) * times;
+                if (!consumeNekoHp(save, nekoUid, hpCost, now)) {
+                    sendPacket(out, 4294, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                for (int[] m : mats) save.consumeProp(m[0], m[1], defaultCnt);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 int pkgId = rcfg != null && rcfg.dropPkgId() > 0 ? rcfg.dropPkgId() : 500007;
                 for (int t = 0; t < times; t++) {
@@ -1927,11 +1963,14 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 4294, rsp.toByteArray(), seqId);
             }
-            case 4295 -> { // RECIPE_ALCHEMY_REQ (AlchemyConfig.bytes)
+            case 4295 -> { // RECIPE_ALCHEMY_REQ (AlchemyConfig.bytes -> hpReduce + drops)
                 int recipeId = f.getInt(1, 20001);
+                int nekoId = f.getInt(2, 0);
                 int times = Math.max(1, Math.min(20, f.getInt(3, 1)));
                 GameTables.AlchemyRecipeCfg rcfg = tables.alchemyRecipes.get(recipeId);
-                if (rcfg == null || !consumeCosts(save, List.of(new GameTables.CostItem(1, 1, 500 * times)))) {
+                long nekoUid = nekoId >= 1000 ? (long) nekoId * 1000L + 1L : save.getLong("master_nekomm", 1001001L);
+                int hpCost = (rcfg != null && rcfg.hpReduce() > 0 ? rcfg.hpReduce() : 200) * times;
+                if (rcfg == null || !consumeNekoHp(save, nekoUid, hpCost, now)) {
                     sendPacket(out, 4296, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
@@ -2115,7 +2154,38 @@ public final class LobbyTcpServer {
                 ensureDailyReset(save);
                 sendPacket(out, 3216, ProtoWire.resultOkInt(), seqId);
             }
-            case 3217, 3219, 3223 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ADD_PHOTO / UNLOCK / EXCHANGE_ASSET
+            case 3217, 3219 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ADD_PHOTO / UNLOCK
+            case 3223 -> { // NK_EXCHANE_ASSET_REQ (AssetsConvert.bytes: 1 Diamond -> 100 Coins)
+                int reqAssetType = f.getInt(1, 2);
+                int reqCount = Math.max(1, f.getInt(2, 1));
+                GameTables.AssetsConvertCfg cvt = tables.assetsConvert.get(reqAssetType);
+                int srcAsset = 2, dstAsset = 1;
+                long srcCost = 0L, dstGain = 0L;
+                if (cvt != null) {
+                    srcAsset = cvt.sourceAsset();
+                    dstAsset = cvt.targetAsset();
+                    srcCost = (long) reqCount * cvt.sourceUnit();
+                    dstGain = (long) reqCount * cvt.targetUnit();
+                } else {
+                    for (GameTables.AssetsConvertCfg c : tables.assetsConvert.values()) {
+                        if (c.targetAsset() == reqAssetType) {
+                            srcAsset = c.sourceAsset();
+                            dstAsset = c.targetAsset();
+                            long units = ((long) reqCount + c.targetUnit() - 1L) / c.targetUnit();
+                            srcCost = units * c.sourceUnit();
+                            dstGain = units * c.targetUnit();
+                            break;
+                        }
+                    }
+                }
+                if (srcCost <= 0L || save.getAsset(srcAsset) < srcCost) {
+                    sendPacket(out, 3224, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                save.addAssetDelta(srcAsset, -srcCost);
+                save.addAssetDelta(dstAsset, dstGain);
+                sendPacket(out, 3224, ProtoWire.resultOkInt(), seqId);
+            }
             case 3221 -> { // NK_WORSHIP_PRODUCT_SELL_REQ
                 int defaultCnt = defaultPropCount(save);
                 List<int[]> sellList = new ArrayList<>();
@@ -2280,6 +2350,35 @@ public final class LobbyTcpServer {
             save.setLongCounterMap("neko_hp_ts", uk, hpTs);
         }
         return true;
+    }
+
+    private void restoreNekoHp(LocalSave save, long uid, int add, long now) {
+        if (add <= 0) return;
+        int bornLimit = tables.commonInt("NEKO_BORN_HP_LIMIT", 1000);
+        int hardMax = tables.commonInt("NEKO_HP_MAX_LIMIT", 5000);
+        int hpCircle = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_TIME", 300));
+        int hpAdd = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_ADD", 5));
+        String uk = String.valueOf(uid);
+        int curHp = save.getCounterMap("neko_hp", uk, bornLimit);
+        long hpTs = save.getLongCounterMap("neko_hp_ts", uk, 0L);
+        if (curHp < bornLimit && hpTs > 0L && now > hpTs) {
+            long ticks = (now - hpTs) / hpCircle;
+            if (ticks > 0L) {
+                curHp = (int) Math.min(bornLimit, curHp + ticks * hpAdd);
+                hpTs += ticks * hpCircle;
+            }
+        }
+        int nextHp = Math.min(hardMax, curHp + add);
+        save.setCounterMap("neko_hp", uk, nextHp);
+        save.setLongCounterMap("neko_hp_ts", uk, nextHp >= bornLimit ? now : (hpTs > 0L ? hpTs : now));
+    }
+
+    private void restoreNekoMotivation(LocalSave save, long uid, int add) {
+        if (add <= 0) return;
+        int maxMot = tables.commonInt("NEKO_MOTIVATION_MAX_VALUE", 200);
+        String uk = String.valueOf(uid);
+        int cur = save.getCounterMap("neko_motivation", uk, maxMot);
+        save.setCounterMap("neko_motivation", uk, Math.min(maxMot, cur + add));
     }
 
     private void ensureDailyReset(LocalSave save) {

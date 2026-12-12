@@ -66,9 +66,13 @@ public final class GameTables {
 
     public record EventRewardCfg(int id, CostItem br1, CostItem br2, CostItem br3) {}
 
-    public record AlchemyRecipeCfg(int recipeId, int type, int dropPkgId, int outRt, int outRp, int outRc) {}
+    public record AlchemyRecipeCfg(int recipeId, int type, int hpReduce, int dropPkgId, int outRt, int outRp, int outRc) {}
 
     public record CatGodRewardCfg(int id, int needStars, List<CostItem> rewards) {}
+
+    public record PropEffectCfg(int propId, int propType, int effectType, int effectParam) {}
+
+    public record AssetsConvertCfg(int sourceAsset, int targetAsset, int sourceUnit, int targetUnit) {}
 
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
@@ -128,6 +132,8 @@ public final class GameTables {
     public final Map<Integer, Integer> photoCollectDropPkg;
     public final Map<Integer, Integer> photoCollectRateDropPkg;
     public final Map<Integer, CatGodRewardCfg> catGodRewards;
+    public final Map<Integer, PropEffectCfg> propEffects;
+    public final Map<Integer, AssetsConvertCfg> assetsConvert;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -219,6 +225,8 @@ public final class GameTables {
         this.photoCollectDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelPhotoCollect.bytes", 23, 25));
         this.photoCollectRateDropPkg = Collections.unmodifiableMap(loadKeyToValCol("TravelPhotoCollectActivity.bytes", 1, 4, 6));
         this.catGodRewards = Collections.unmodifiableMap(loadCatGodRewards());
+        this.propEffects = Collections.unmodifiableMap(loadPropEffects());
+        this.assetsConvert = Collections.unmodifiableMap(loadAssetsConvert());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -1096,6 +1104,29 @@ public final class GameTables {
         return res;
     }
 
+    public CostItem rollPropGenGroup(int groupId) {
+        List<PropGenEntry> group = propGenGroups.get(groupId);
+        if (group == null || group.isEmpty()) return null;
+        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
+        int totalW = 0;
+        for (PropGenEntry g : group) totalW += Math.max(1, g.weight());
+        int roll = rng.nextInt(Math.max(1, totalW));
+        PropGenEntry picked = group.get(0);
+        int acc = 0;
+        for (PropGenEntry g : group) {
+            acc += Math.max(1, g.weight());
+            if (roll < acc) { picked = g; break; }
+        }
+        int cnt = picked.minCnt();
+        if (picked.maxCnt() > picked.minCnt()) {
+            cnt += rng.nextInt(picked.maxCnt() - picked.minCnt() + 1);
+        }
+        if (picked.rt() > 0 && cnt > 0) {
+            return new CostItem(picked.rt(), picked.rp() > 0 ? picked.rp() : picked.rt(), cnt);
+        }
+        return null;
+    }
+
     public List<CostItem> rollDropPackage(int packageId) {
         List<DropPkgEntry> entries = dropPackages.get(packageId);
         if (entries == null || entries.isEmpty()) return List.of();
@@ -1103,24 +1134,8 @@ public final class GameTables {
         java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
         for (DropPkgEntry e : entries) {
             if (e.rate() < 10000 && rng.nextInt(10000) >= e.rate()) continue;
-            List<PropGenEntry> group = propGenGroups.get(e.genGroupId());
-            if (group == null || group.isEmpty()) continue;
-            int totalW = 0;
-            for (PropGenEntry g : group) totalW += Math.max(1, g.weight());
-            int roll = rng.nextInt(Math.max(1, totalW));
-            PropGenEntry picked = group.get(0);
-            int acc = 0;
-            for (PropGenEntry g : group) {
-                acc += Math.max(1, g.weight());
-                if (roll < acc) { picked = g; break; }
-            }
-            int cnt = picked.minCnt();
-            if (picked.maxCnt() > picked.minCnt()) {
-                cnt += rng.nextInt(picked.maxCnt() - picked.minCnt() + 1);
-            }
-            if (picked.rt() > 0 && cnt > 0) {
-                out.add(new CostItem(picked.rt(), picked.rp() > 0 ? picked.rp() : picked.rt(), cnt));
-            }
+            CostItem rolled = rollPropGenGroup(e.genGroupId());
+            if (rolled != null) out.add(rolled);
         }
         return out;
     }
@@ -1380,7 +1395,8 @@ public final class GameTables {
                 pos += 2;
                 int[] v = decodeSparseIntRecord(bb, pos, rlen, 16);
                 int recipeId = v[1] > 0 ? v[1] : rid;
-                res.put(recipeId, new AlchemyRecipeCfg(recipeId, v[3], v[9], v[11], v[12], v[13]));
+                int hpReduce = Math.max(0, v[7]);
+                res.put(recipeId, new AlchemyRecipeCfg(recipeId, v[3], hpReduce, v[9], v[11], v[12], v[13]));
                 pos += rlen;
             }
         } catch (Exception ex) {
@@ -1474,6 +1490,65 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load CatGodRewardconfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, PropEffectCfg> loadPropEffects() {
+        Path path = tableDir.resolve("PropsConfig.bytes");
+        Map<Integer, PropEffectCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                int propType = v[4];
+                int effectType = v[20];
+                int effectParam = v[21] > 0 ? v[21] : v[22];
+                if (effectType > 0 && effectParam > 0) {
+                    res.put(rid, new PropEffectCfg(rid, propType, effectType, effectParam));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load PropsConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, AssetsConvertCfg> loadAssetsConvert() {
+        Path path = tableDir.resolve("AssetsConvert.bytes");
+        Map<Integer, AssetsConvertCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 6);
+                if (rid > 0 && v[1] > 0 && v[2] > 0 && v[3] > 0) {
+                    res.put(rid, new AssetsConvertCfg(rid, v[1], v[2], v[3]));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load AssetsConvert.bytes: " + ex.getMessage());
         }
         return res;
     }
