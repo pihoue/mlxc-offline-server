@@ -396,6 +396,44 @@ public final class LocalSave {
         save();
     }
 
+    public synchronized long getLongCounterMap(String mapKey, String subKey, long def) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        Object v = m.get(subKey);
+        return (v instanceof Number n) ? n.longValue() : def;
+    }
+
+    public synchronized void setLongCounterMap(String mapKey, String subKey, long val) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        m.put(subKey, val);
+        save();
+    }
+
+    public synchronized void removeCounterMapKey(String mapKey, String subKey) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        if (m.remove(subKey) != null) {
+            save();
+        }
+    }
+
+    public synchronized void clearCounterMap(String mapKey) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        if (!m.isEmpty()) {
+            m.clear();
+            save();
+        }
+    }
+
+    public synchronized Map<String, Long> getCounterMapSnapshot(String mapKey) {
+        Map<String, Object> m = getOrCreateMap(mapKey);
+        Map<String, Long> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : m.entrySet()) {
+            if (e.getValue() instanceof Number n) {
+                out.put(e.getKey(), n.longValue());
+            }
+        }
+        return out;
+    }
+
     public synchronized long addAssetDelta(int assetType, long delta) {
         Map<String, Object> assets = getOrCreateMap("assets");
         String k = String.valueOf(assetType);

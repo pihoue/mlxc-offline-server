@@ -50,6 +50,8 @@ public final class GameTables {
     public final List<Integer> allEmployIds;
     public final List<Integer> allWorkIds;
     public final List<Integer> allTreasureIds;
+    public final List<Integer> allBuildIds;
+    public final List<Integer> allFetterIds;
     public final List<Integer> starterPropIds;
 
     public GameTables(Path projectRoot) {
@@ -97,6 +99,8 @@ public final class GameTables {
         List<Integer> works = loadTableIds("WorkConfig.bytes");
         this.allWorkIds = works.isEmpty() ? List.of(101, 102, 103, 104) : List.copyOf(works);
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
+        this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
+        this.allFetterIds = List.copyOf(loadTableIds("FetterConfig.bytes"));
 
         LinkedHashSet<Integer> props = new LinkedHashSet<>();
         props.addAll(loadTableIds("FeedPropsConfig.bytes"));

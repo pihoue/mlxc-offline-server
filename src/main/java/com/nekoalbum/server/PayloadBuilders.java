@@ -94,14 +94,18 @@ public final class PayloadBuilders {
 
     public byte[] buildPlayerNekomm(LocalSave save, int typeId) {
         long uid = (long) typeId * 1000L + 1L;
+        long now = System.currentTimeMillis() / 1000L;
+        long travelEnd = save.getLongCounterMap("neko_travel_end", String.valueOf(uid), 0L);
+        int nekoState = travelEnd > now ? 1 : 0; // 1 = NS_TRAVEL, 0 = NS_IDLE
+        long endTime = travelEnd > now ? travelEnd : 0L;
         int star = save.getCounterMap("neko_star", String.valueOf(uid), 5);
         int favor = save.getCounterMap("neko_favor", String.valueOf(uid), 0);
         int equipFetter = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
         ProtoWire.Writer w = ProtoWire.writer()
                 .writeInt(1, uid)       // uid
                 .writeInt(2, typeId)    // type_id
-                .writeSint(3, 0)        // state (NS_IDLE)
-                .writeInt(4, 0)         // end_time
+                .writeSint(3, nekoState)// state
+                .writeInt(4, endTime)   // end_time
                 .writeInt(5, star)      // star
                 .writeMsg(6, ProtoWire.writer().writeSint(1, 1).writeSint(2, favor)) // attrs[NAT_FAVOR]
                 .writeInt(7, 0);        // step_num
@@ -142,8 +146,34 @@ public final class PayloadBuilders {
      */
     public byte[] buildPlayerDataSyncNekomms(LocalSave save) {
         ProtoWire.Writer datas = ProtoWire.writer();
+        Map<Integer, Integer> fetterToNeko = new HashMap<>();
         for (int typeId : save.getUnlockedNekoTypeIds()) {
             datas.writeBytes(5, buildPlayerNekomm(save, typeId));
+            int eq = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
+            if (eq > 0) fetterToNeko.put(eq, typeId);
+        }
+        Map<String, Long> fStars = save.getCounterMapSnapshot("fetter_star");
+        Map<String, Long> fLevels = save.getCounterMapSnapshot("fetter_level");
+        LinkedHashSet<Integer> syncedFetters = new LinkedHashSet<>(fetterToNeko.keySet());
+        for (String k : fStars.keySet()) {
+            try { syncedFetters.add(Integer.parseInt(k)); } catch (NumberFormatException ignored) {}
+        }
+        for (String k : fLevels.keySet()) {
+            try { syncedFetters.add(Integer.parseInt(k)); } catch (NumberFormatException ignored) {}
+        }
+        for (int fid : syncedFetters) {
+            if (fid <= 0) continue;
+            String fk = String.valueOf(fid);
+            int star = save.getCounterMap("fetter_star", fk, 1);
+            int lv = save.getCounterMap("fetter_level", fk, 1);
+            int nekoId = fetterToNeko.getOrDefault(fid, 0);
+            datas.writeMsg(59, ProtoWire.writer()
+                    .writeSint(1, fid)
+                    .writeSint(2, star)
+                    .writeSint(3, lv)
+                    .writeSint(4, nekoId > 0 ? 1 : 0)
+                    .writeSint(5, nekoId)
+                    .writeInt(6, 0));
         }
         return ProtoWire.writer().writeMsg(1, datas).toByteArray();
     }
@@ -377,6 +407,35 @@ public final class PayloadBuilders {
                 .writeMsg(30, preparePlotNone)
                 .writeInt(32, plotRoute)
                 .writeMsg(36, cumulativeSignIn);
+
+        List<Integer> unlockedBuilds = save.getIntList("unlocked_builds", List.of());
+        Map<String, Long> buildSciences = save.getCounterMapSnapshot("build_sciences");
+        LinkedHashSet<Integer> buildIds = new LinkedHashSet<>(unlockedBuilds);
+        if (buildIds.isEmpty() && !buildSciences.isEmpty()) {
+            buildIds.add(tables.allBuildIds.isEmpty() ? 1 : tables.allBuildIds.get(0));
+        }
+        boolean attachedSciences = false;
+        for (int bid : buildIds) {
+            ProtoWire.Writer bw = ProtoWire.writer().writeInt(1, bid);
+            if (!attachedSciences && !buildSciences.isEmpty()) {
+                for (Map.Entry<String, Long> se : buildSciences.entrySet()) {
+                    try {
+                        int sid = Integer.parseInt(se.getKey());
+                        bw.writeMsg(2, ProtoWire.writer().writeInt(1, sid).writeInt(2, se.getValue().intValue()));
+                    } catch (NumberFormatException ignored) {}
+                }
+                attachedSciences = true;
+            }
+            bw.writeBool(3, true);
+            player.writeMsg(33, bw);
+        }
+
+        for (Map.Entry<String, Long> ge : save.getCounterMapSnapshot("gashapon_pulls").entrySet()) {
+            try {
+                int gid = Integer.parseInt(ge.getKey());
+                player.writeMsg(38, ProtoWire.writer().writeInt(1, gid).writeInt(2, ge.getValue().intValue()));
+            } catch (NumberFormatException ignored) {}
+        }
 
         for (int tid : tables.allTreasureIds) {
             int active = save.getCounterMap("treasure_active", String.valueOf(tid), 0);
