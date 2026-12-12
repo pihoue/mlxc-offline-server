@@ -68,6 +68,8 @@ public final class GameTables {
 
     public record AlchemyRecipeCfg(int recipeId, int type, int dropPkgId, int outRt, int outRp, int outRc) {}
 
+    public record CatGodRewardCfg(int id, int needStars, List<CostItem> rewards) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -123,6 +125,9 @@ public final class GameTables {
     public final Map<Integer, Integer> creditRewardDropPkg;
     public final Map<String, List<CostItem>> formQualityCosts;
     public final Map<Integer, Integer> travelAlbumDropPkg;
+    public final Map<Integer, Integer> photoCollectDropPkg;
+    public final Map<Integer, Integer> photoCollectRateDropPkg;
+    public final Map<Integer, CatGodRewardCfg> catGodRewards;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -211,6 +216,9 @@ public final class GameTables {
         this.creditRewardDropPkg = Collections.unmodifiableMap(loadIdToIntCol("CreditReward.bytes", 3, 6));
         this.formQualityCosts = Collections.unmodifiableMap(loadFormQualityCosts());
         this.travelAlbumDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelAlbumConfig.bytes", 9, 12));
+        this.photoCollectDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelPhotoCollect.bytes", 23, 25));
+        this.photoCollectRateDropPkg = Collections.unmodifiableMap(loadKeyToValCol("TravelPhotoCollectActivity.bytes", 1, 4, 6));
+        this.catGodRewards = Collections.unmodifiableMap(loadCatGodRewards());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -1407,6 +1415,65 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load NekoFormQualityConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, Integer> loadKeyToValCol(String filename, int keyCol, int valCol, int numFields) {
+        Path path = tableDir.resolve(filename);
+        Map<Integer, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, numFields);
+                int k = v[keyCol] > 0 ? v[keyCol] : rid;
+                if (v[valCol] > 0) res.put(k, v[valCol]);
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load " + filename + ": " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, CatGodRewardCfg> loadCatGodRewards() {
+        Path path = tableDir.resolve("CatGodRewardconfig.bytes");
+        Map<Integer, CatGodRewardCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 12);
+                List<CostItem> rws = new ArrayList<>(3);
+                for (int k : new int[]{2, 5, 8}) {
+                    if (v[k] > 0 && v[k + 2] > 0) {
+                        rws.add(new CostItem(v[k], v[k + 1] > 0 ? v[k + 1] : v[k], v[k + 2]));
+                    }
+                }
+                res.put(rid, new CatGodRewardCfg(rid, v[1], List.copyOf(rws)));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load CatGodRewardconfig.bytes: " + ex.getMessage());
         }
         return res;
     }

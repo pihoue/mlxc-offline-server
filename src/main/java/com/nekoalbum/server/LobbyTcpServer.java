@@ -1384,14 +1384,26 @@ public final class LobbyTcpServer {
                 rsp.writeInt(6, 0);
                 sendPacket(out, 3258, rsp.toByteArray(), seqId);
             }
-            case 3261 -> { // NK_EMPLOY_WORK_REQ
+            case 3261 -> { // NK_EMPLOY_WORK_REQ (enforce real work_state & neko HP cost from WorkConfig)
+                int[] curRt = builders.computeWorkRuntime(save, now);
+                if (curRt[0] == 1 && curRt[1] > 0) {
+                    sendPacket(out, 3262, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
+                    break;
+                }
                 int eid = f.getInt(2, tables.allEmployIds.get(0));
                 int wid = f.getInt(3, tables.allWorkIds.get(0));
                 GameTables.WorkCfg wcfg = tables.workConfigs.get(wid);
                 int duration = wcfg != null ? wcfg.durationSec() : 21600;
                 int interval = wcfg != null ? Math.max(1, wcfg.intervalSec()) : 1800;
                 int earnPerTick = wcfg != null ? wcfg.earnPerTick() : 300;
-                int fullEarn = Math.max(earnPerTick, (duration / interval) * earnPerTick);
+                int ticksCount = Math.max(1, duration / interval);
+                int fullEarn = Math.max(earnPerTick, ticksCount * earnPerTick);
+                int hpCost = wcfg != null && wcfg.energyPerTick() > 0 ? wcfg.energyPerTick() * ticksCount : 50;
+                long masterUid = save.getLong("master_nekomm", 1014001L);
+                if (!consumeNekoHp(save, masterUid, hpCost, now)) {
+                    sendPacket(out, 3262, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
+                    break;
+                }
                 save.put("work_state", 1L); // real working state until work_end_time
                 save.put("work_employ_id", (long) eid);
                 save.put("work_id", (long) wid);
@@ -1822,17 +1834,43 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 3566, rsp.toByteArray(), seqId);
             }
-            case 3569, 3571 -> {
+            case 3569, 3571 -> { // NK_GET_TRAVEL_PHOTO_COLLECT(_RATE)_REWARD_REQ (TravelPhotoCollect*.bytes -> DropPackageConfig)
                 int aid = f.getInt(1, 1);
                 String ak = cmdId + "_" + aid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 if (save.getCounterMap("one_shot_claimed", ak, 0) == 0) {
                     save.setCounterMap("one_shot_claimed", ak, 1);
-                    grantReward(save, rsp, 2, 1, 1, 500);
+                    Integer pkgId = (cmdId == 3569)
+                            ? tables.photoCollectDropPkg.get(aid)
+                            : tables.photoCollectRateDropPkg.get(aid);
+                    List<GameTables.CostItem> drops = pkgId != null ? tables.rollDropPackage(pkgId) : List.of();
+                    if (!drops.isEmpty()) {
+                        for (GameTables.CostItem d : drops) grantReward(save, rsp, 2, d.type(), d.param(), d.count());
+                    } else {
+                        grantReward(save, rsp, 2, 1, 1, 500);
+                    }
                 }
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
             }
             case 3575 -> sendPacket(out, 3576, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).toByteArray(), seqId); // NK_TRAVEL_ALBUM_UNLOCK
+            case 3921 -> { // NK_WORSHIP_FASHION_STARTS_REWARDS_REQ (CatGodRewardconfig.bytes)
+                List<Integer> rids = f.getIntList(1);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                for (int rid : rids) {
+                    String rk = "3921_" + rid;
+                    if (save.getCounterMap("one_shot_claimed", rk, 0) == 0) {
+                        save.setCounterMap("one_shot_claimed", rk, 1);
+                        rsp.writeInt(2, rid);
+                        GameTables.CatGodRewardCfg cfg = tables.catGodRewards.get(rid);
+                        if (cfg != null) {
+                            for (GameTables.CostItem rw : cfg.rewards()) {
+                                grantReward(save, rsp, 3, rw.type(), rw.param(), rw.count());
+                            }
+                        }
+                    }
+                }
+                sendPacket(out, 3922, rsp.toByteArray(), seqId);
+            }
             case 3933 -> {
                 int tid = f.getInt(1, 1), sub = f.getInt(2, 1);
                 String tk = "3933_" + tid + "_" + sub;
@@ -2127,7 +2165,21 @@ public final class LobbyTcpServer {
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
             }
             case 4101 -> sendPacket(out, 4102, ProtoWire.resultOkSint(), seqId); // NK_YARD_LOGS
-            case 4209 -> sendPacket(out, 4210, ProtoWire.resultOkInt(), seqId); // NK_CREDITS_EXCHANGE
+            case 4209 -> { // NK_CREDITS_EXCHANGE_REQ (CreditReward.bytes -> DropPackageConfig)
+                int cid = f.getInt(1, 1001);
+                String ck = "4209_" + cid;
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
+                if (save.getCounterMap("one_shot_claimed", ck, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", ck, 1);
+                    Integer pkgId = tables.creditRewardDropPkg.get(cid);
+                    if (pkgId != null) {
+                        for (GameTables.CostItem d : tables.rollDropPackage(pkgId)) {
+                            grantReward(save, rsp, 2, d.type(), d.param(), d.count());
+                        }
+                    }
+                }
+                sendPacket(out, 4210, rsp.toByteArray(), seqId);
+            }
             case 4279, 4283, 4287 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // PLAYER_PHOTO_INFO / PHOTO_REFINE / NEKO_PRODUCE_PHOTO
             case 4289 -> { // GET_GIFT_BAG_REWARD
                 int bagId = f.getInt(1, 1);
@@ -2202,6 +2254,32 @@ public final class LobbyTcpServer {
         } else if (rt > 0 && rp > 0 && rt < 30) {
             save.addAssetDelta(rt, rc);
         }
+    }
+
+    private boolean consumeNekoHp(LocalSave save, long uid, int cost, long now) {
+        if (cost <= 0) return true;
+        int maxHp = tables.commonInt("NEKO_BORN_HP_LIMIT", 1000);
+        int hpCircle = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_TIME", 300));
+        int hpAdd = Math.max(1, tables.commonInt("NEKO_HP_RECORER_UINT_CIRCLE_ADD", 5));
+        String uk = String.valueOf(uid);
+        int curHp = save.getCounterMap("neko_hp", uk, maxHp);
+        long hpTs = save.getLongCounterMap("neko_hp_ts", uk, 0L);
+        if (curHp < maxHp && hpTs > 0L && now > hpTs) {
+            long ticks = (now - hpTs) / hpCircle;
+            if (ticks > 0L) {
+                curHp = (int) Math.min(maxHp, curHp + ticks * hpAdd);
+                hpTs += ticks * hpCircle;
+            }
+        }
+        if (curHp < cost) return false;
+        int nextHp = curHp - cost;
+        save.setCounterMap("neko_hp", uk, nextHp);
+        if (curHp >= maxHp || hpTs <= 0L) {
+            save.setLongCounterMap("neko_hp_ts", uk, now);
+        } else {
+            save.setLongCounterMap("neko_hp_ts", uk, hpTs);
+        }
+        return true;
     }
 
     private void ensureDailyReset(LocalSave save) {
