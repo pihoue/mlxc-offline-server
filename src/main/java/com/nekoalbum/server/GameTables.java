@@ -48,7 +48,11 @@ public final class GameTables {
 
     public record PveLevelCfg(int id, int firstRt1, int firstRp1, int firstRc1,
                               int firstRt2, int firstRp2, int firstRc2,
-                              int clearCoin, int dropPropId) {}
+                              int clearCoin, int dropPropId, int dropPkgId) {}
+
+    public record DropPkgEntry(int genGroupId, int rate) {}
+
+    public record PropGenEntry(int rt, int rp, int minCnt, int maxCnt, int weight) {}
 
     public record HatchLotteryCfg(int id, int assetType, int assetCost, int ticketPropId) {}
 
@@ -93,6 +97,12 @@ public final class GameTables {
     public final Map<Integer, CostItem> shopEventRewards;
     public final Map<Integer, ColorEggCfg> colorEggs;
     public final Map<Integer, Integer> travelBaseRevenue;
+    public final Map<Integer, List<DropPkgEntry>> dropPackages;
+    public final Map<Integer, List<PropGenEntry>> propGenGroups;
+    public final Map<Integer, Integer> entrustGroupDropPkg;
+    public final Map<Integer, Integer> monthCardDailyDropPkg;
+    public final Map<Integer, Integer> travelTimesDropPkg;
+    public final Map<Integer, Integer> worldTourDropPkg;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -165,6 +175,12 @@ public final class GameTables {
         this.shopEventRewards = Collections.unmodifiableMap(loadShopEventRewards());
         this.colorEggs = Collections.unmodifiableMap(loadColorEggs());
         this.travelBaseRevenue = Collections.unmodifiableMap(loadTravelBaseRevenue());
+        this.dropPackages = Collections.unmodifiableMap(loadDropPackages());
+        this.propGenGroups = Collections.unmodifiableMap(loadPropGenGroups());
+        this.entrustGroupDropPkg = Collections.unmodifiableMap(loadIdToIntCol("EntrustQuestGroupConfig.bytes", 2, 4));
+        this.monthCardDailyDropPkg = Collections.unmodifiableMap(loadIdToIntCol("MonthCard.bytes", 6, 8));
+        this.travelTimesDropPkg = Collections.unmodifiableMap(loadIdToIntCol("TravelTimesRewardsConfig.bytes", 15, 18));
+        this.worldTourDropPkg = Collections.unmodifiableMap(loadIdToIntCol("WorldTourLocalConfig.bytes", 15, 18));
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -922,8 +938,9 @@ public final class GameTables {
                     fRt2 = v[39]; fRp2 = v[39]; fRc2 = v[40];
                 }
                 int clearCoin = v[53] > 0 ? v[53] : 40;
+                int dropPkgId = v[54] > 0 ? v[54] : 0;
                 int dropProp = (v[58] == 3 && v[59] > 0) ? v[59] : 0;
-                res.put(rid, new PveLevelCfg(rid, fRt1, fRp1, fRc1, fRt2, fRp2, fRc2, clearCoin, dropProp));
+                res.put(rid, new PveLevelCfg(rid, fRt1, fRp1, fRc1, fRt2, fRp2, fRc2, clearCoin, dropProp, dropPkgId));
                 pos += rlen;
             }
         } catch (Exception ex) {
@@ -1037,6 +1054,118 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load TravelRevenueConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    public List<CostItem> rollDropPackage(int packageId) {
+        List<DropPkgEntry> entries = dropPackages.get(packageId);
+        if (entries == null || entries.isEmpty()) return List.of();
+        List<CostItem> out = new ArrayList<>();
+        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
+        for (DropPkgEntry e : entries) {
+            if (e.rate() < 10000 && rng.nextInt(10000) >= e.rate()) continue;
+            List<PropGenEntry> group = propGenGroups.get(e.genGroupId());
+            if (group == null || group.isEmpty()) continue;
+            int totalW = 0;
+            for (PropGenEntry g : group) totalW += Math.max(1, g.weight());
+            int roll = rng.nextInt(Math.max(1, totalW));
+            PropGenEntry picked = group.get(0);
+            int acc = 0;
+            for (PropGenEntry g : group) {
+                acc += Math.max(1, g.weight());
+                if (roll < acc) { picked = g; break; }
+            }
+            int cnt = picked.minCnt();
+            if (picked.maxCnt() > picked.minCnt()) {
+                cnt += rng.nextInt(picked.maxCnt() - picked.minCnt() + 1);
+            }
+            if (picked.rt() > 0 && cnt > 0) {
+                out.add(new CostItem(picked.rt(), picked.rp() > 0 ? picked.rp() : picked.rt(), cnt));
+            }
+        }
+        return out;
+    }
+
+    private Map<Integer, List<DropPkgEntry>> loadDropPackages() {
+        Path path = tableDir.resolve("DropPackageConfig.bytes");
+        Map<Integer, List<DropPkgEntry>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 8);
+                if (v[1] > 0 && v[3] > 0) {
+                    int rate = v[6] > 0 ? v[6] : 10000;
+                    res.computeIfAbsent(v[1], k -> new ArrayList<>()).add(new DropPkgEntry(v[3], rate));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load DropPackageConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, List<PropGenEntry>> loadPropGenGroups() {
+        Path path = tableDir.resolve("PropsPackageGen.bytes");
+        Map<Integer, List<PropGenEntry>> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 9);
+                if (v[1] > 0 && v[3] > 0 && v[5] > 0) {
+                    int maxC = v[6] >= v[5] ? v[6] : v[5];
+                    int w = v[7] > 0 ? v[7] : 10000;
+                    res.computeIfAbsent(v[1], k -> new ArrayList<>()).add(new PropGenEntry(v[3], v[4], v[5], maxC, w));
+                }
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load PropsPackageGen.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, Integer> loadIdToIntCol(String filename, int colIdx, int numFields) {
+        Path path = tableDir.resolve(filename);
+        Map<Integer, Integer> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, numFields);
+                if (v[colIdx] > 0) res.put(rid, v[colIdx]);
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load " + filename + ": " + ex.getMessage());
         }
         return res;
     }

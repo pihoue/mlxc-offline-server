@@ -800,7 +800,12 @@ public final class LobbyTcpServer {
                 GameTables.PveLevelCfg pcfg = tables.pveLevels.get(targetId);
                 if (pcfg != null) {
                     grantReward(save, rsp, 5, 1, 1, pcfg.clearCoin());
-                    if (pcfg.dropPropId() > 0) grantReward(save, rsp, 5, 3, pcfg.dropPropId(), 1);
+                    List<GameTables.CostItem> pkgDrops = pcfg.dropPkgId() > 0 ? tables.rollDropPackage(pcfg.dropPkgId()) : List.of();
+                    if (!pkgDrops.isEmpty()) {
+                        for (GameTables.CostItem d : pkgDrops) grantReward(save, rsp, 5, d.type(), d.param(), d.count());
+                    } else if (pcfg.dropPropId() > 0) {
+                        grantReward(save, rsp, 5, 3, pcfg.dropPropId(), 1);
+                    }
                     if (firstClear) {
                         if (pcfg.firstRt1() > 0 && pcfg.firstRc1() > 0) grantReward(save, rsp, 5, pcfg.firstRt1(), pcfg.firstRp1(), pcfg.firstRc1());
                         if (pcfg.firstRt2() > 0 && pcfg.firstRc2() > 0) grantReward(save, rsp, 5, pcfg.firstRt2(), pcfg.firstRp2(), pcfg.firstRc2());
@@ -824,13 +829,23 @@ public final class LobbyTcpServer {
                 advanceDailyQuestByType(save, 2, 1);             // DQT_EXPERIENCE
             }
             case 3355 -> {
+                int boxId = f.getInt(1, 1);
+                String bk = "3355_" + boxId;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 1000);
+                if (save.getCounterMap("pve_box_claimed", bk, 0) == 0) {
+                    save.setCounterMap("pve_box_claimed", bk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 1000);
+                }
                 sendPacket(out, 3356, rsp.toByteArray(), seqId);
             }
             case 3357 -> {
+                int boxId = f.getInt(1, 1);
+                String bk = "3357_" + boxId;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
+                if (save.getCounterMap("pve_box_claimed", bk, 0) == 0) {
+                    save.setCounterMap("pve_box_claimed", bk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 500);
+                }
                 sendPacket(out, 3358, rsp.toByteArray(), seqId);
             }
             case 3359 -> { // NK_SWEEP_PVE_LEVEL_REQ
@@ -842,10 +857,16 @@ public final class LobbyTcpServer {
                 GameTables.PveLevelCfg sweepCfg = tables.pveLevels.get(level);
                 int sweepCoin = sweepCfg != null ? sweepCfg.clearCoin() : 40;
                 int dropProp = sweepCfg != null ? sweepCfg.dropPropId() : 0;
+                int dropPkg = sweepCfg != null ? sweepCfg.dropPkgId() : 0;
                 for (int i = 0; i < times; i++) {
                     ProtoWire.Writer item = ProtoWire.writer();
                     grantReward(save, item, 1, 1, 1, sweepCoin);
-                    if (dropProp > 0) grantReward(save, item, 1, 3, dropProp, 1);
+                    List<GameTables.CostItem> pkgDrops = dropPkg > 0 ? tables.rollDropPackage(dropPkg) : List.of();
+                    if (!pkgDrops.isEmpty()) {
+                        for (GameTables.CostItem d : pkgDrops) grantReward(save, item, 1, d.type(), d.param(), d.count());
+                    } else if (dropProp > 0) {
+                        grantReward(save, item, 1, 3, dropProp, 1);
+                    }
                     rsp.writeMsg(5, item);
                 }
                 sendPacket(out, 3360, rsp.toByteArray(), seqId);
@@ -1148,9 +1169,20 @@ public final class LobbyTcpServer {
                 sendPacket(out, 4216, ProtoWire.resultOkInt(), seqId);
                 advanceEntrustByType(out, save, 25, nkId, 1); // EQT_NEKO_SUIT_UP
             }
-            case 4217 -> { // QUEST_GROUP_REWARD
+            case 4217 -> { // QUEST_GROUP_REWARD (EntrustQuestGroupConfig -> DropPackageConfig -> PropsPackageGen)
+                int gid = f.getInt(1, 1);
+                String gk = String.valueOf(gid);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
+                if (save.getCounterMap("quest_group_claimed", gk, 0) == 0) {
+                    save.setCounterMap("quest_group_claimed", gk, 1);
+                    Integer pkgId = tables.entrustGroupDropPkg.get(gid);
+                    List<GameTables.CostItem> drops = pkgId != null ? tables.rollDropPackage(pkgId) : List.of();
+                    if (!drops.isEmpty()) {
+                        for (GameTables.CostItem d : drops) grantReward(save, rsp, 2, d.type(), d.param(), d.count());
+                    } else {
+                        grantReward(save, rsp, 2, 1, 1, 500);
+                    }
+                }
                 sendPacket(out, 4218, rsp.toByteArray(), seqId);
             }
             case 4219 -> sendPacket(out, 4220, ProtoWire.writer().writeInt(2, 0).toByteArray(), seqId); // SHOP_EVENT_OPTION_RSP (result=2, fixes Liuli Grocery Shop!)
@@ -1576,7 +1608,13 @@ public final class LobbyTcpServer {
                     }
                 }
                 rsp.writeInt(5, 5000).writeInt(6, 3000).writeInt(7, 38000).writeBool(8, true);
-                grantReward(save, rsp, 9, 1, 1, 1500);
+                Integer wtPkg = tables.worldTourDropPkg.get(localId);
+                List<GameTables.CostItem> wtDrops = wtPkg != null ? tables.rollDropPackage(wtPkg) : List.of();
+                if (!wtDrops.isEmpty()) {
+                    for (GameTables.CostItem d : wtDrops) grantReward(save, rsp, 9, d.type(), d.param(), d.count());
+                } else {
+                    grantReward(save, rsp, 9, 1, 1, 500);
+                }
                 sendPacket(out, 3374, rsp.toByteArray(), seqId);
             }
             case 4321 -> sendPacket(out, 4322, ProtoWire.writer().writeInt(1, 0).writeInt(2, 10).writeInt(3, 0).toByteArray(), seqId); // SNOW_DANCE_CHALLENGE_TIME
@@ -1597,8 +1635,13 @@ public final class LobbyTcpServer {
                 sendPacket(out, 4324, rsp.toByteArray(), seqId);
             }
             case 4325 -> { // SNOW_DANCE_FINAL_REWARD
+                int step = f.getInt(1, 1);
+                String sk = "snow_" + step;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 1000);
+                if (save.getCounterMap("one_shot_claimed", sk, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", sk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 1000);
+                }
                 rsp.writeInt(3, 1);
                 sendPacket(out, 4326, rsp.toByteArray(), seqId);
             }
@@ -1611,19 +1654,40 @@ public final class LobbyTcpServer {
             case 3561 -> sendPacket(out, 3562, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(4, 0).toByteArray(), seqId); // NK_TRAVEL_ALBUM_PAGE
             case 3563, 3567, 3573 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId);
             case 3565 -> {
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1));
-                grantReward(save, rsp, 3, 1, 1, 500);
+                int aid = f.getInt(1, 1);
+                String ak = "3565_" + aid;
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, aid);
+                if (save.getCounterMap("one_shot_claimed", ak, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", ak, 1);
+                    grantReward(save, rsp, 3, 1, 1, 500);
+                }
                 sendPacket(out, 3566, rsp.toByteArray(), seqId);
             }
             case 3569, 3571 -> {
+                int aid = f.getInt(1, 1);
+                String ak = cmdId + "_" + aid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
+                if (save.getCounterMap("one_shot_claimed", ak, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", ak, 1);
+                    grantReward(save, rsp, 2, 1, 1, 500);
+                }
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
             }
             case 3575 -> sendPacket(out, 3576, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).toByteArray(), seqId); // NK_TRAVEL_ALBUM_UNLOCK
             case 3933 -> {
-                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(3, f.getInt(2, 1));
-                grantReward(save, rsp, 4, 1, 1, 500);
+                int tid = f.getInt(1, 1), sub = f.getInt(2, 1);
+                String tk = "3933_" + tid + "_" + sub;
+                ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, tid).writeInt(3, sub);
+                if (save.getCounterMap("one_shot_claimed", tk, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", tk, 1);
+                    Integer pkgId = tables.travelTimesDropPkg.get(tid);
+                    List<GameTables.CostItem> drops = pkgId != null ? tables.rollDropPackage(pkgId) : List.of();
+                    if (!drops.isEmpty()) {
+                        for (GameTables.CostItem d : drops) grantReward(save, rsp, 4, d.type(), d.param(), d.count());
+                    } else {
+                        grantReward(save, rsp, 4, 1, 1, 500);
+                    }
+                }
                 sendPacket(out, 3934, rsp.toByteArray(), seqId);
             }
             case 3935 -> { // NK_GET_TRAVEL_ROUTE_GIFT_REQ
@@ -1661,12 +1725,26 @@ public final class LobbyTcpServer {
 
             // ---------- Coupons, Redeem, Activity & Mall (4239..4242, 55001, 60001..61014) ----------
             case 4239 -> { // EXCHANGE_COUPON_CODE
-                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeString(2, f.getString(1, "LOCAL"));
+                String code = f.getString(1, "LOCAL").trim();
+                String ck = "coupon_" + code;
+                if (save.getCounterMap("redeemed_codes", ck, 0) > 0) {
+                    sendPacket(out, 4240, ProtoWire.writer().writeInt(1, 1).writeString(2, code).toByteArray(), seqId);
+                    break;
+                }
+                save.setCounterMap("redeemed_codes", ck, 1);
+                ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0).writeString(2, code);
                 grantReward(save, rsp, 3, 2, 2, 100);
                 sendPacket(out, 4240, rsp.toByteArray(), seqId);
             }
             case 4241 -> sendPacket(out, 4242, ProtoWire.writer().writeInt(1, 0).writeInt(2, 0).writeInt(4, 0).writeInt(5, f.getInt(1, 0)).toByteArray(), seqId);
             case 55001 -> { // LOBBY_EXCHANGE_REDEEM_CODE
+                String code = f.getString(1, "LOCAL").trim();
+                String ck = "redeem_" + code;
+                if (save.getCounterMap("redeemed_codes", ck, 0) > 0) {
+                    sendPacket(out, 55002, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
+                    break;
+                }
+                save.setCounterMap("redeemed_codes", ck, 1);
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
                 grantReward(save, rsp, 2, 2, 2, 100);
                 sendPacket(out, 55002, rsp.toByteArray(), seqId);
@@ -1684,9 +1762,20 @@ public final class LobbyTcpServer {
                 sendPacket(out, 60004, rsp.toByteArray(), seqId);
             }
             case 61001, 61005, 61007, 61009, 61013 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkSint(), seqId); // MONTH_CARD / MALL
-            case 61003 -> {
+            case 61003 -> { // MONTH_CARD daily claim (MonthCard.bytes -> DropPackageConfig -> PropsPackageGen)
+                int cardId = Math.max(1, f.getInt(1, 1));
+                String dayKey = "mc_" + cardId + "_" + java.time.LocalDate.now();
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
-                grantReward(save, rsp, 2, 2, 2, 100);
+                if (save.getCounterMap("one_shot_claimed", dayKey, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", dayKey, 1);
+                    Integer pkgId = tables.monthCardDailyDropPkg.get(cardId);
+                    List<GameTables.CostItem> drops = pkgId != null ? tables.rollDropPackage(pkgId) : List.of();
+                    if (!drops.isEmpty()) {
+                        for (GameTables.CostItem d : drops) grantReward(save, rsp, 2, d.type(), d.param(), d.count());
+                    } else {
+                        grantReward(save, rsp, 2, 2, 2, 150);
+                    }
+                }
                 sendPacket(out, 61004, rsp.toByteArray(), seqId);
             }
 
@@ -1716,22 +1805,37 @@ public final class LobbyTcpServer {
                 sendPacket(out, 4302, rsp.toByteArray(), seqId);
             }
             case 4303, 4307 -> { // FLEET_QUEST / FINAL_ORDER
+                int qid = f.getInt(1, 1);
+                String fk = cmdId + "_" + qid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
+                if (save.getCounterMap("one_shot_claimed", fk, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", fk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 500);
+                }
                 sendPacket(out, cmdId + 1, rsp.toByteArray(), seqId);
             }
             case 4305 -> { // FLEET_ORDER_REWARD
+                int oid = f.getInt(1, 1);
+                String fk = "4305_" + oid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 500);
-                rsp.writeInt(3, f.getInt(1, 1));
+                if (save.getCounterMap("one_shot_claimed", fk, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", fk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 500);
+                }
+                rsp.writeInt(3, oid);
                 sendPacket(out, 4306, rsp.toByteArray(), seqId);
             }
             case 4309 -> sendPacket(out, 4310, ProtoWire.resultOkInt(), seqId); // FLEET_POP_RANK
             case 4311 -> sendPacket(out, 4312, ProtoWire.writer().writeInt(1, 0).writeInt(2, f.getInt(1, 1)).writeInt(3, f.getInt(2, 1)).toByteArray(), seqId); // FLEET_QUESTION
             case 4313 -> { // FLEET_QUESTION_REWARD
+                int qid = f.getInt(1, 1);
+                String fk = "4313_" + qid;
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                grantReward(save, rsp, 2, 1, 1, 300);
-                rsp.writeInt(3, f.getInt(1, 1));
+                if (save.getCounterMap("one_shot_claimed", fk, 0) == 0) {
+                    save.setCounterMap("one_shot_claimed", fk, 1);
+                    grantReward(save, rsp, 2, 1, 1, 300);
+                }
+                rsp.writeInt(3, qid);
                 sendPacket(out, 4314, rsp.toByteArray(), seqId);
             }
             case 3215, 3217, 3219, 3223 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // ZERO_REFRESH / ADD_PHOTO / UNLOCK / EXCHANGE_ASSET
