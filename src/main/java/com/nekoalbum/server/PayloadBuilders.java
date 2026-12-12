@@ -98,7 +98,7 @@ public final class PayloadBuilders {
         long travelEnd = save.getLongCounterMap("neko_travel_end", String.valueOf(uid), 0L);
         int nekoState = travelEnd > now ? 1 : 0; // 1 = NS_TRAVEL, 0 = NS_IDLE
         long endTime = travelEnd > now ? travelEnd : 0L;
-        int star = save.getCounterMap("neko_star", String.valueOf(uid), 5);
+        int star = save.getCounterMap("neko_star", String.valueOf(uid), save.isFullTest() ? 5 : 1);
         int favor = save.getCounterMap("neko_favor", String.valueOf(uid), 0);
         int equipFetter = save.getCounterMap("neko_equip_fetter", String.valueOf(typeId), 0);
         ProtoWire.Writer w = ProtoWire.writer()
@@ -116,8 +116,19 @@ public final class PayloadBuilders {
         for (int fid : save.getWearingFashions(typeId, 2)) {
             w.writeInt(9, fid);         // arenaFashion
         }
-        for (int fid : tables.nekoFashions.getOrDefault(typeId, List.of())) {
-            w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, 5)); // own_fashion
+        List<Integer> allFashions = tables.nekoFashions.getOrDefault(typeId, List.of());
+        if (save.isFullTest()) {
+            for (int fid : allFashions) {
+                w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, 5)); // own_fashion
+            }
+        } else {
+            Set<Integer> unlockedFashions = new HashSet<>(save.getIntList("unlocked_fashions", List.of()));
+            for (int i = 0; i < allFashions.size(); i++) {
+                int fid = allFashions.get(i);
+                if (i == 0 || unlockedFashions.contains(fid)) {
+                    w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, 1)); // own_fashion
+                }
+            }
         }
         w.writeInt(11, 100)             // max_hp
                 .writeInt(12, 100)      // hp
@@ -236,11 +247,26 @@ public final class PayloadBuilders {
 
     public byte[] buildBackpack(LocalSave save) {
         ProtoWire.Writer backpack = ProtoWire.writer();
-        int defaultPropCount = save.isFullTest() ? 99 : 5;
-        for (int pid : tables.starterPropIds) {
-            int cnt = save.getPropCount(pid, defaultPropCount);
-            if (cnt > 0) {
-                backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
+        if (save.isFullTest()) {
+            LinkedHashSet<Integer> allPids = new LinkedHashSet<>(tables.starterPropIds);
+            for (String k : save.getCounterMapSnapshot("backpack").keySet()) {
+                try { allPids.add(Integer.parseInt(k)); } catch (NumberFormatException ignored) {}
+            }
+            for (int pid : allPids) {
+                int cnt = save.getPropCount(pid, 99);
+                if (cnt > 0) {
+                    backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
+                }
+            }
+        } else {
+            for (Map.Entry<String, Long> e : save.getCounterMapSnapshot("backpack").entrySet()) {
+                try {
+                    int pid = Integer.parseInt(e.getKey());
+                    int cnt = e.getValue().intValue();
+                    if (pid > 0 && cnt > 0) {
+                        backpack.writeMsg(1, ProtoWire.writer().writeInt(1, pid).writeInt(2, pid).writeInt(3, cnt));
+                    }
+                } catch (NumberFormatException ignored) {}
             }
         }
         return backpack.toByteArray();

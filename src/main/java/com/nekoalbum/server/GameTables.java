@@ -42,6 +42,8 @@ public final class GameTables {
 
     public record DanceSeatCfg(int seatNum, int unlockType, int assetType, int cost) {}
 
+    public record GashaponMachineCfg(int id, int nekoId, int ticketPropId, int ticketCount) {}
+
     public final List<Integer> allNekoTypeIds;
     public final List<Integer> allCgIds;
     public final List<Integer> allMusicIds;
@@ -66,6 +68,7 @@ public final class GameTables {
     public final List<DanceTeacherCfg> danceTeachers;
     public final List<Integer> allDanceCourseIds;
     public final Map<Integer, DanceSeatCfg> danceSeats;
+    public final Map<Integer, GashaponMachineCfg> gashaponMachines;
     public final Map<String, Integer> commonInts;
     public final List<Integer> allTreasureIds;
     public final List<Integer> allBuildIds;
@@ -123,6 +126,7 @@ public final class GameTables {
         this.danceTeachers = List.copyOf(loadDanceTeachers());
         this.allDanceCourseIds = List.copyOf(loadTableIds("DanceClassCourseConfig.bytes"));
         this.danceSeats = Collections.unmodifiableMap(loadDanceSeats());
+        this.gashaponMachines = Collections.unmodifiableMap(loadGashaponMachines());
         this.commonInts = Collections.unmodifiableMap(loadCommonInts());
         this.allTreasureIds = List.copyOf(loadTableIds("TreasureConfig.bytes"));
         this.allBuildIds = List.copyOf(loadTableIds("BuildConfig.bytes"));
@@ -552,6 +556,35 @@ public final class GameTables {
             }
         } catch (Exception ex) {
             System.err.println("[TABLES] Failed to load DanceClassSeatConfig.bytes: " + ex.getMessage());
+        }
+        return res;
+    }
+
+    private Map<Integer, GashaponMachineCfg> loadGashaponMachines() {
+        Path path = tableDir.resolve("GashaponMachinesConfig.bytes");
+        Map<Integer, GashaponMachineCfg> res = new LinkedHashMap<>();
+        if (!Files.exists(path)) return res;
+        try {
+            byte[] d = Files.readAllBytes(path);
+            ByteBuffer bb = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN);
+            int pos = 8;
+            pos += 4 + bb.getInt(pos);
+            int count = bb.getInt(pos);
+            pos += 4;
+            for (int i = 0; i < count; i++) {
+                int rid = bb.getInt(pos);
+                pos += 4;
+                int rlen = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int[] v = decodeSparseIntRecord(bb, pos, rlen, 24);
+                int nekoId = v[15] >= 1000 ? v[15] : 0;
+                int ticketPropId = v[21] > 0 ? v[21] : 300007;
+                int ticketCnt = v[22] > 0 ? v[22] : 1;
+                res.put(rid, new GashaponMachineCfg(rid, nekoId, ticketPropId, ticketCnt));
+                pos += rlen;
+            }
+        } catch (Exception ex) {
+            System.err.println("[TABLES] Failed to load GashaponMachinesConfig.bytes: " + ex.getMessage());
         }
         return res;
     }

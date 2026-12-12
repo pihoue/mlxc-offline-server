@@ -78,6 +78,10 @@ public final class LocalSave {
             assets.put("21", 100L);   // AT_ENERGY
             assets.put("22", 100L);   // AT_SPIRIT
             assets.put("23", 0L);     // AT_SOUL
+            Map<String, Object> starterBag = new LinkedHashMap<>();
+            starterBag.put("4001", 3L);   // starter cat food for hatch tutorial
+            starterBag.put("100040", 3L); // starter cat food prop
+            d.put("backpack", starterBag);
         } else {
             d.put("player_name", "LocalPlayer");
             d.put("icon_id", 1L);
@@ -432,6 +436,12 @@ public final class LocalSave {
             }
         }
         return out;
+    }
+
+    public synchronized long getAsset(int assetType) {
+        Map<String, Object> assets = getOrCreateMap("assets");
+        Object v = assets.get(String.valueOf(assetType));
+        return (v instanceof Number n) ? n.longValue() : 0L;
     }
 
     public synchronized long addAssetDelta(int assetType, long delta) {
