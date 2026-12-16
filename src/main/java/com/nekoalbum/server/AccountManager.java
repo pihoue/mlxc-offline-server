@@ -8,8 +8,10 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Manages multiple isolated offline accounts under server-java/saves/<account_id>.json
+ * Manages multiple isolated offline accounts under saves/<account_id>.json
  * with template support ("full_test" vs "fresh_new") and runtime switching.
+ * A fresh installation starts with zero accounts; accounts are created on demand
+ * via the client login dialog (POST /local/login with CreateAccount=true) or the /admin panel.
  */
 public final class AccountManager {
     private final Path savesDir;
@@ -19,12 +21,14 @@ public final class AccountManager {
     private final GameTables tables;
     private final Map<Long, LocalSave> saveCache = new ConcurrentHashMap<>();
     private final Map<Long, Map<String, Object>> registry = new LinkedHashMap<>();
-    private long activeAccountId = 100001L;
+    private long activeAccountId = 0L;
+    private volatile LocalSave transientSave;
 
     public AccountManager(Path projectRoot, GameTables tables) {
-        this.savesDir = projectRoot.resolve("server-java").resolve("saves");
+        Path javaDir = projectRoot.resolve("server-java");
+        this.savesDir = Files.isDirectory(javaDir) ? javaDir.resolve("saves") : projectRoot.resolve("saves");
         this.indexPath = savesDir.resolve("accounts.json");
-        this.legacyJavaSave = projectRoot.resolve("server-java").resolve("local_save.json");
+        this.legacyJavaSave = javaDir.resolve("local_save.json");
         this.legacyPySave = projectRoot.resolve("server").resolve("local_save.json");
         this.tables = tables;
         loadOrInitIndex();
@@ -62,22 +66,16 @@ public final class AccountManager {
         }
 
         boolean dirty = false;
-        if (!registry.containsKey(100001L)) {
-            registry.put(100001L, makeMeta("full_test", "满图鉴测试号"));
-            dirty = true;
-        }
-        if (!registry.containsKey(100002L)) {
-            registry.put(100002L, makeMeta("fresh_new", "纯净新号"));
-            dirty = true;
-        }
         if (!registry.containsKey(activeAccountId)) {
-            activeAccountId = 100001L;
+            activeAccountId = registry.isEmpty() ? 0L : registry.keySet().iterator().next();
             dirty = true;
         }
-        if (dirty || !Files.exists(indexPath)) {
+        if (dirty && (Files.exists(indexPath) || !registry.isEmpty())) {
             persistIndex();
         }
-        getSave(activeAccountId);
+        if (activeAccountId > 0L) {
+            getSave(activeAccountId);
+        }
     }
 
     private static Map<String, Object> makeMeta(String template, String label) {
@@ -108,7 +106,7 @@ public final class AccountManager {
             try {
                 Files.writeString(indexPath, JsonMini.stringify(root, true), StandardCharsets.UTF_8);
             } catch (IOException e2) {
-                System.err.println("[ACCOUNTS] Failed to persist accounts.json: " + e2.getMessage());
+                throw new UncheckedIOException("Failed to persist accounts.json", e2);
             }
         }
     }
@@ -121,7 +119,25 @@ public final class AccountManager {
         return getSave(getActiveAccountId());
     }
 
+    private LocalSave getTransientSave() {
+        LocalSave s = transientSave;
+        if (s != null) return s;
+        synchronized (this) {
+            if (transientSave == null) {
+                try {
+                    Path tmp = Files.createTempFile("neko-guest-", ".json");
+                    tmp.toFile().deleteOnExit();
+                    transientSave = new LocalSave(tmp, null, tables, 0L, "fresh_new");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+            return transientSave;
+        }
+    }
+
     public LocalSave getSave(long accountId) {
+        if (accountId <= 0L) return getTransientSave();
         return saveCache.computeIfAbsent(accountId, id -> {
             String tpl;
             synchronized (this) {
@@ -145,9 +161,10 @@ public final class AccountManager {
     }
 
     public synchronized LocalSave switchAccount(long accountId, String templateIfMissing) {
+        if (accountId <= 0L) return getActiveSave();
         if (!registry.containsKey(accountId)) {
             String tpl = normalizeTemplate(templateIfMissing);
-            registry.put(accountId, makeMeta(tpl, "fresh_new".equals(tpl) ? "新号 " + accountId : "测试号 " + accountId));
+            registry.put(accountId, makeMeta(tpl, "fresh_new".equals(tpl) ? "新号 " + accountId : "满图鉴号 " + accountId));
         }
         this.activeAccountId = accountId;
         persistIndex();
@@ -158,15 +175,21 @@ public final class AccountManager {
     }
 
     public synchronized long createAccount(String template, String label, boolean activate) {
+        return createAccount(template, label, activate, null);
+    }
+
+    private long createAccount(String template, String label, boolean activate, String accountName) {
         String tpl = normalizeTemplate(template);
         long nextId = 100001L;
         for (long id : registry.keySet()) {
             if (id >= nextId) nextId = id + 1;
         }
         String finalLabel = (label == null || label.isBlank())
-                ? ("fresh_new".equals(tpl) ? "新号 " + nextId : "测试号 " + nextId)
+                ? ("fresh_new".equals(tpl) ? "新号 " + nextId : "满图鉴号 " + nextId)
                 : label;
-        registry.put(nextId, makeMeta(tpl, finalLabel));
+        Map<String, Object> meta = makeMeta(tpl, finalLabel);
+        if (accountName != null) meta.put("account_name", accountName);
+        registry.put(nextId, meta);
         if (activate) {
             this.activeAccountId = nextId;
         }
@@ -177,7 +200,56 @@ public final class AccountManager {
         return nextId;
     }
 
+    public synchronized long resolveAccountId(String accountOrId) {
+        if (accountOrId == null || accountOrId.isBlank()) {
+            return activeAccountId;
+        }
+        String key = accountOrId.strip();
+        for (Map.Entry<Long, Map<String, Object>> entry : registry.entrySet()) {
+            String id = String.valueOf(entry.getKey());
+            String existingName = String.valueOf(entry.getValue().getOrDefault("account_name", id));
+            if (key.equals(id) || key.equals(existingName)) {
+                return entry.getKey();
+            }
+        }
+        try {
+            return Long.parseLong(key);
+        } catch (NumberFormatException ignored) {
+            return activeAccountId;
+        }
+    }
+
+    public synchronized LocalSave loginByName(String accountName, boolean create) {
+        if (accountName == null) throw new IllegalArgumentException("请输入账号名");
+        String name = accountName.strip();
+        if (name.isEmpty() || name.codePointCount(0, name.length()) > 32
+                || !name.codePoints().allMatch(c -> Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.')) {
+            throw new IllegalArgumentException("账号名需为 1–32 个字母、数字、中文、下划线、短横线或点");
+        }
+        for (Map.Entry<Long, Map<String, Object>> entry : registry.entrySet()) {
+            String id = String.valueOf(entry.getKey());
+            String existingName = String.valueOf(entry.getValue().getOrDefault("account_name", id));
+            if (name.equals(existingName) || name.equals(id)) {
+                if (create) throw new IllegalArgumentException("账号已存在，请点击登录");
+                this.activeAccountId = entry.getKey();
+                persistIndex();
+                System.out.printf("[ACCOUNTS] Login by name '%s' -> account %d%n", name, entry.getKey());
+                return getSave(entry.getKey());
+            }
+        }
+        if (!create) throw new IllegalArgumentException("账号不存在，请先创建账号");
+        long id = createAccount("fresh_new", name, true, name);
+        return getSave(id);
+    }
+
+    public synchronized String getAccountName(long accountId) {
+        Map<String, Object> meta = registry.get(accountId);
+        return meta == null ? String.valueOf(accountId)
+                : String.valueOf(meta.getOrDefault("account_name", String.valueOf(accountId)));
+    }
+
     public synchronized LocalSave resetAccount(long accountId) {
+        if (accountId <= 0L) return getTransientSave();
         LocalSave s = getSave(accountId);
         s.resetToTemplate();
         System.out.printf("[ACCOUNTS] Reset account %d to template=%s%n", accountId, s.getTemplate());
@@ -193,6 +265,7 @@ public final class AccountManager {
             LocalSave s = getSave(id);
             Map<String, Object> row = new LinkedHashMap<>(e.getValue());
             row.put("account_id", id);
+            row.put("account_name", getAccountName(id));
             row.put("active", id == activeAccountId);
             row.put("player_name", s.getString("player_name", ""));
             row.put("level", s.getInt("level", 1));

@@ -19,9 +19,14 @@
   ```powershell
   java -jar .\dist\neko-server.jar --self-test --project-root ..
   ```
-- **指定启动账号与模板（`full_test` 满图鉴 / `fresh_new` 纯净新号）**：
+- **查看当前存档列表 / 创建账号**：
   ```powershell
-  java -jar .\dist\neko-server.jar --project-root .. --account 100002 --template fresh_new
+  curl http://127.0.0.1:17810/admin/accounts
+  curl "http://127.0.0.1:17810/admin/create?template=fresh_new&activate=1"
+  ```
+- **在任意目录运行已打包的 jar**：传入包含 `server-data/`（`table_data/`、`proto_enums.json`、`lang_CN.lua`）的根目录：
+  ```powershell
+  java -jar .\neko-server.jar --project-root <整合包根目录>
   ```
 
 ## 服务端口
@@ -34,17 +39,27 @@
 
 ## 多账号切换与存档隔离
 
-- **Web 管理面板**：启动服务端后浏览器访问 `http://127.0.0.1:17810/admin`，支持一键在 `100001`（`full_test` 满图鉴测试号）与 `100002`（`fresh_new` 纯净新号）之间切换、新建独立账号或重置存档，无需修改 APK。
+- **全新安装无任何预置账号**：首次启动 `saves/` 为空，不再自动创建测试账号；在游戏登录弹窗输入账号名点击「创建并登录」，或在管理面板创建即可。账号 ID 从 `100001` 起按序分配。
+- **Web 管理面板**：启动服务端后浏览器访问 `http://127.0.0.1:17810/admin`，支持创建 `fresh_new`（纯净新号）/ `full_test`（满图鉴号）独立账号、切换当前账号或重置存档，无需修改 APK。
 - **JSON API**：`/admin/accounts`、`/admin/switch?id=100002`、`/admin/create?template=fresh_new&activate=1`、`/admin/reset?id=100002`。
-- **存档隔离**：所有账号独立持久化于 `saves/<account_id>.json`（索引在 `saves/accounts.json`），首次启动自动将旧版 `local_save.json` 迁移至 `100001`。
+- **存档隔离**：所有账号独立持久化于 `saves/<account_id>.json`（索引在 `saves/accounts.json`）；开发目录中位于 `server-java/saves/`，独立整合包中位于 `<包根目录>/saves/`。旧版 `local_save.json` 仅在某账号尚无存档时作为兜底读取，不再自动迁移生成预设账号。
+- **客户端登录接口**：`POST /local/login`，请求体 `{"AccountName":"账号名","CreateAccount":true|false}`，由 `client-patch/local_override.lua` 调用。
+- **新手引导**：`fresh_new` 从猫灵和道具原表发放琉璃送礼道具。首个委托需要喂猫并孵化，离线新号使用 `TravelTutorialRewardsConfig` 中首个小猫奖励作为初始猫窝，并按该猫种在 `catBasicConfig` 中的配方补足一次喂养。旧档按当前委托和引导进度补齐一次，已消耗的道具在后续登录时保持扣除后的数量。
+
+## 客户端补丁（`client-patch/`）
+
+- `client-patch/local_override.lua`：游戏内账号登录/创建弹窗与离线登录回调接管脚本。
+- `client-patch/build_local_debug_apk.py`：从原始 APK 生成离线调试 APK（改写服务器地址 + 替换 `SDKManager.lua` + 本地重签）。
+- `client-patch/patch_lua_vfs.py`：单独生成补丁版 `LuaScript64.bytes`。
+- 详细用法见 `client-patch/README.md`。
 
 ## 模块结构
 
 - `Main.java`：命令行参数解析（含 `--account` / `--template`）、配置加载与 HTTP/TCP 三服务生命周期管理
-- `AccountManager.java`：多账号索引与模板管理（`full_test` / `fresh_new`）、独立存档加载与热切换
+- `AccountManager.java`：多账号索引与模板管理（`full_test` / `fresh_new`）、空账号启动、按需创建、独立存档加载与热切换
 - `ProtoWire.java`：零依赖 Protobuf Wire 编解码器
 - `JsonMini.java`：轻量 JSON 解析与序列化器
-- `GameTables.java`：解析 `../unpacked/table_data/*.bytes`（21 位猫娘、101 张 CG、2,701 件时装、226 类商店/3,385 商品、256 首曲目、238 个舞蹈动作、88 个功能开关、240 关 PVE、112 个互动动作、513 种道具）与 `../tools/proto_enums.json`
+- `GameTables.java`：优先解析开发目录 `../unpacked/table_data`、`../tools/proto_enums.json`、`../decompiled/.../lang_CN.lua`，独立部署时自动回退到 `<project-root>/server-data/`（21 位猫娘、101 张 CG、2,701 件时装、226 类商店/3,385 商品、256 首曲目、238 个舞蹈动作、88 个功能开关、240 关 PVE、112 个互动动作、513 种道具）。`full_test` 默认背包道具按 `FeedPropsConfig`、`WorldTourPropConfig` 和 `PropsConfig` 原表顺序生成，存档已有道具也会同步。
 - `LocalSave.java`：线程安全单账号本地存档（`saves/<account_id>.json`）
 - `HttpServers.java`：虚拟线程 HTTP 登录/配置、`/admin` 账号管理面板与公告服
 - `PayloadBuilders.java`：玩家登录/创角包、`1999` 同步包、猫娘信息（含舞蹈动作集与形态品质）、时装、舞蹈动作构造器

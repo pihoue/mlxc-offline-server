@@ -16,3 +16,7 @@ local_save.json.tmp
 *.iml
 .DS_Store
 Thumbs.db
+
+# Python cache
+__pycache__/
+*.pyc
