@@ -44,7 +44,7 @@ public final class AccountManager {
 
         if (Files.exists(indexPath)) {
             try {
-                Map<String, Object> root = JsonMini.parseObject(Files.readString(indexPath, StandardCharsets.UTF_8));
+                Map<String, Object> root = JsonMini.parseObject(Compat.readString(indexPath));
                 if (root.get("active_account_id") instanceof Number n) {
                     this.activeAccountId = n.longValue();
                 }
@@ -81,7 +81,7 @@ public final class AccountManager {
     private static Map<String, Object> makeMeta(String template, String label) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("template", normalizeTemplate(template));
-        m.put("label", (label == null || label.isBlank()) ? template : label);
+        m.put("label", (label == null || Compat.isBlank(label)) ? template : label);
         m.put("created_at", System.currentTimeMillis() / 1000L);
         return m;
     }
@@ -100,11 +100,11 @@ public final class AccountManager {
         root.put("accounts", accs);
         try {
             Path tmp = indexPath.resolveSibling("accounts.json.tmp");
-            Files.writeString(tmp, JsonMini.stringify(root, true), StandardCharsets.UTF_8);
+            Compat.writeString(tmp, JsonMini.stringify(root, true));
             Files.move(tmp, indexPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException ex) {
             try {
-                Files.writeString(indexPath, JsonMini.stringify(root, true), StandardCharsets.UTF_8);
+                Compat.writeString(indexPath, JsonMini.stringify(root, true));
             } catch (IOException e2) {
                 throw new UncheckedIOException("Failed to persist accounts.json", e2);
             }
@@ -184,7 +184,7 @@ public final class AccountManager {
         for (long id : registry.keySet()) {
             if (id >= nextId) nextId = id + 1;
         }
-        String finalLabel = (label == null || label.isBlank())
+        String finalLabel = (label == null || Compat.isBlank(label))
                 ? ("fresh_new".equals(tpl) ? "新号 " + nextId : "满图鉴号 " + nextId)
                 : label;
         Map<String, Object> meta = makeMeta(tpl, finalLabel);
@@ -201,10 +201,10 @@ public final class AccountManager {
     }
 
     public synchronized long resolveAccountId(String accountOrId) {
-        if (accountOrId == null || accountOrId.isBlank()) {
+        if (accountOrId == null || Compat.isBlank(accountOrId)) {
             return activeAccountId;
         }
-        String key = accountOrId.strip();
+        String key = accountOrId.trim();
         for (Map.Entry<Long, Map<String, Object>> entry : registry.entrySet()) {
             String id = String.valueOf(entry.getKey());
             String existingName = String.valueOf(entry.getValue().getOrDefault("account_name", id));
@@ -221,7 +221,7 @@ public final class AccountManager {
 
     public synchronized LocalSave loginByName(String accountName, boolean create) {
         if (accountName == null) throw new IllegalArgumentException("请输入账号名");
-        String name = accountName.strip();
+        String name = accountName.trim();
         if (name.isEmpty() || name.codePointCount(0, name.length()) > 32
                 || !name.codePoints().allMatch(c -> Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.')) {
             throw new IllegalArgumentException("账号名需为 1–32 个字母、数字、中文、下划线、短横线或点");

@@ -454,14 +454,14 @@ public final class GameTables {
             if (propCount++ == 500) break;
             starterProps.add(propId);
         }
-        this.starterPropIds = List.copyOf(starterProps);
+        this.starterPropIds = Compat.copyList(starterProps);
 
         Map<Integer, FashionCfg> fCfgMap = new LinkedHashMap<>();
         Map<Integer, List<Integer>> nekoFashMap = new LinkedHashMap<>();
         loadFashions(fCfgMap, nekoFashMap);
         this.fashionConfigs = Collections.unmodifiableMap(fCfgMap);
         this.nekoFashions = Collections.unmodifiableMap(nekoFashMap);
-        this.allFashionIds = List.copyOf(fCfgMap.keySet());
+        this.allFashionIds = Compat.copyList(fCfgMap.keySet());
         this.fashionCollections = Collections.unmodifiableMap(loadFashionCollections());
         this.fashionUpgradeCosts = Collections.unmodifiableMap(loadFashionLevelCosts());
 
@@ -469,34 +469,34 @@ public final class GameTables {
         this.nekoBasics = Collections.unmodifiableMap(nBasics);
         List<Integer> nekoList = new ArrayList<>(nBasics.keySet());
         Collections.sort(nekoList);
-        this.allNekoTypeIds = List.copyOf(nekoList);
+        this.allNekoTypeIds = Compat.copyList(nekoList);
         List<Integer> playableNekos = new ArrayList<>();
         for (int nid : nekoList) {
             NekoBasicCfg ncfg = nBasics.get(nid);
             if (ncfg != null && !ncfg.isHide()) playableNekos.add(nid);
         }
-        this.playableNekoTypeIds = List.copyOf(playableNekos);
+        this.playableNekoTypeIds = Compat.copyList(playableNekos);
         this.nekoLevels = Collections.unmodifiableMap(loadNekoLevels());
 
-        this.allCgIds = List.copyOf(loadKeyIds("CGConfig.bytes", 1, "iiissisis", 1, 3));
+        this.allCgIds = Compat.copyList(loadKeyIds("CGConfig.bytes", 1, "iiissisis", 1, 3));
         this.cgTypeIds = Collections.unmodifiableMap(loadSingleCol("CGConfig.bytes", 1, "iiissisis", 1));
         this.danceBaseConfig = Collections.unmodifiableMap(loadStringStringMap("DanceBaseConfig.bytes"));
         this.worldTourCommonConfig = Collections.unmodifiableMap(loadStringStringMap("WorldTourCommonConfig.bytes"));
         Map<Integer, DanceMusicCfg> musicMap = loadDanceMusics();
         this.danceMusics = Collections.unmodifiableMap(musicMap);
-        this.allMusicIds = List.copyOf(musicMap.keySet());
+        this.allMusicIds = Compat.copyList(musicMap.keySet());
         List<Integer> bornMusics = new ArrayList<>();
         for (DanceMusicCfg m : musicMap.values()) {
             if (m.isBornMusic() != 0) bornMusics.add(m.id());
         }
-        this.bornMusicIds = List.copyOf(bornMusics);
+        this.bornMusicIds = Compat.copyList(bornMusics);
         Map<Integer, DanceActionCfg> actionMap = loadDanceActions();
         this.danceActions = Collections.unmodifiableMap(actionMap);
-        this.allDanceActionIds = List.copyOf(actionMap.keySet());
+        this.allDanceActionIds = Compat.copyList(actionMap.keySet());
         this.actionLevelUps = Collections.unmodifiableMap(loadActionLevelUps());
-        this.danceAbilityLevels = List.copyOf(loadDanceAbilityLevels());
-        this.danceGrades = List.copyOf(loadDanceGrades());
-        this.actionScoreLevels = List.copyOf(loadActionScoreLevels());
+        this.danceAbilityLevels = Compat.copyList(loadDanceAbilityLevels());
+        this.danceGrades = Compat.copyList(loadDanceGrades());
+        this.actionScoreLevels = Compat.copyList(loadActionScoreLevels());
         this.nekoBaseAttrs = Collections.unmodifiableMap(loadNekoBaseAttrs());
         this.nekoGameAttrs = Collections.unmodifiableMap(loadNekoGameAttrs());
         Map<Integer, List<NekoFormCfg>> formsByN = new LinkedHashMap<>();
@@ -515,16 +515,16 @@ public final class GameTables {
         List<Integer> startFuncs = new ArrayList<>();
         List<FunctionUnlockRule> funcRules = new ArrayList<>();
         loadFunctionRules(allFuncs, startFuncs, funcRules);
-        this.allFunctionIds = List.copyOf(allFuncs);
-        this.starterFunctionIds = List.copyOf(startFuncs);
-        this.functionUnlockRules = List.copyOf(funcRules);
+        this.allFunctionIds = Compat.copyList(allFuncs);
+        this.starterFunctionIds = Compat.copyList(startFuncs);
+        this.functionUnlockRules = Compat.copyList(funcRules);
 
         this.entrustQuests = Collections.unmodifiableMap(loadEntrustQuests());
         this.subEntrustQuests = Collections.unmodifiableMap(loadSubEntrustQuests());
 
         Map<Integer, PveLevelCfg> pveMap = loadPveLevels();
         this.pveLevels = Collections.unmodifiableMap(pveMap);
-        this.allPveLevelIds = List.copyOf(pveMap.keySet());
+        this.allPveLevelIds = Compat.copyList(pveMap.keySet());
         this.darrageProps = Collections.unmodifiableMap(loadDarrageProps());
         this.danceStages = Collections.unmodifiableMap(loadDanceStages());
         this.nekoStrengthPercents = Collections.unmodifiableMap(loadNekoStrengthPercents());
@@ -538,7 +538,7 @@ public final class GameTables {
 
         Map<Integer, NekoActionAppearCfg> appearMap = loadActionAppears();
         this.actionAppears = Collections.unmodifiableMap(appearMap);
-        this.allActionAppearIds = List.copyOf(appearMap.keySet());
+        this.allActionAppearIds = Compat.copyList(appearMap.keySet());
 
         Map<Integer, List<Integer>> byShop = new LinkedHashMap<>();
         Map<Integer, CommodityCfg> commMap = new LinkedHashMap<>();
@@ -549,7 +549,7 @@ public final class GameTables {
 
         Map<Integer, EmploySlotCfg> employMap = loadEmploySlots();
         this.employSlots = Collections.unmodifiableMap(employMap);
-        this.allEmployIds = List.copyOf(employMap.keySet());
+        this.allEmployIds = Compat.copyList(employMap.keySet());
         Map<Integer, CostItem> empCosts = new LinkedHashMap<>();
         for (EmploySlotCfg e : employMap.values()) {
             empCosts.put(e.id(), e.unlockCost());
@@ -558,18 +558,18 @@ public final class GameTables {
 
         Map<Integer, WorkCfg> workMap = loadWorkConfigs();
         this.workConfigs = Collections.unmodifiableMap(workMap);
-        this.allWorkIds = List.copyOf(workMap.keySet());
+        this.allWorkIds = Compat.copyList(workMap.keySet());
 
         this.feedPropHatchSeconds = Collections.unmodifiableMap(loadFeedPropTimes());
         this.sevenDayRewards = Collections.unmodifiableMap(loadSevenDayRewards());
 
         this.danceStudyTimes = Collections.unmodifiableMap(loadDanceStudyTimes());
-        this.danceTeachers = List.copyOf(loadDanceTeachers());
+        this.danceTeachers = Compat.copyList(loadDanceTeachers());
         Map<Integer, DanceCourseCfg> bCourses = loadDanceCourses("DanceClassCourseConfig.bytes", false);
         Map<Integer, DanceCourseCfg> aCourses = loadDanceCourses("DanceClassActCourseConfig.bytes", true);
         this.baseDanceCourses = Collections.unmodifiableMap(bCourses);
         this.actDanceCourses = Collections.unmodifiableMap(aCourses);
-        this.allDanceCourseIds = List.copyOf(bCourses.keySet());
+        this.allDanceCourseIds = Compat.copyList(bCourses.keySet());
         this.danceSeats = Collections.unmodifiableMap(loadDanceSeats());
         this.danceRefreshCosts = Collections.unmodifiableMap(loadDanceRefreshCosts());
         this.danceSegmentCoins = Collections.unmodifiableMap(loadDanceSegmentCoins());
@@ -599,14 +599,14 @@ public final class GameTables {
                         .thenComparing(Comparator.comparingInt(CatBasicCfg::id).reversed()))
                 .map(CatBasicCfg::id)
                 .orElse(0);
-        this.fastHatchCosts = List.copyOf(loadFastHatchCosts());
+        this.fastHatchCosts = Compat.copyList(loadFastHatchCosts());
 
         Map<Integer, List<CostItem>> tActive = new LinkedHashMap<>();
         Map<Integer, CostItem> tTrans = new LinkedHashMap<>();
         loadTreasures(tActive, tTrans);
         this.treasureActiveCosts = Collections.unmodifiableMap(tActive);
         this.treasureTransforms = Collections.unmodifiableMap(tTrans);
-        this.allTreasureIds = List.copyOf(tActive.keySet());
+        this.allTreasureIds = Compat.copyList(tActive.keySet());
         this.treasureUpdateCosts = Collections.unmodifiableMap(loadTreasureUpdateCosts());
 
         Map<Integer, Integer> fNeko = new LinkedHashMap<>();
@@ -616,13 +616,13 @@ public final class GameTables {
         this.fetterNekoMap = Collections.unmodifiableMap(fNeko);
         this.fetterLevelTypes = Collections.unmodifiableMap(fLvType);
         this.fetterTransforms = Collections.unmodifiableMap(fTrans);
-        this.allFetterIds = List.copyOf(fNeko.keySet());
+        this.allFetterIds = Compat.copyList(fNeko.keySet());
         this.fetterLevelCosts = Collections.unmodifiableMap(loadFetterLevelCosts());
         this.fetterStarCosts = Collections.unmodifiableMap(loadFetterStarCosts());
         this.fetterTransfers = Collections.unmodifiableMap(loadFetterTransfers());
 
         this.buildUnlockCosts = Collections.unmodifiableMap(loadBuildUnlockCosts());
-        this.allBuildIds = List.copyOf(this.buildUnlockCosts.keySet());
+        this.allBuildIds = Compat.copyList(this.buildUnlockCosts.keySet());
         this.buildScienceCosts = Collections.unmodifiableMap(loadBuildScienceCosts());
 
         this.shopEventOptions = Collections.unmodifiableMap(loadShopEventOptions());
@@ -645,18 +645,18 @@ public final class GameTables {
         loadPhotoGroups(pgByPhoto, pgByGrp);
         this.photoGroupsByPhotoId = Collections.unmodifiableMap(pgByPhoto);
         Map<Integer, List<PhotoGroupCfg>> pgByGrpFrozen = new LinkedHashMap<>();
-        pgByGrp.forEach((k, v) -> pgByGrpFrozen.put(k, List.copyOf(v)));
+        pgByGrp.forEach((k, v) -> pgByGrpFrozen.put(k, Compat.copyList(v)));
         this.photoGroupsByGroup = Collections.unmodifiableMap(pgByGrpFrozen);
         this.travelRouteGroups = Collections.unmodifiableMap(loadTravelRouteGroups());
         Map<Integer, List<TravelRouteNodeCfg>> trNodes = loadTravelRouteNodesByGroup();
         Map<Integer, List<TravelRouteNodeCfg>> trNodesFrozen = new LinkedHashMap<>();
-        trNodes.forEach((k, v) -> trNodesFrozen.put(k, List.copyOf(v)));
+        trNodes.forEach((k, v) -> trNodesFrozen.put(k, Compat.copyList(v)));
         this.travelRouteNodesByGroup = Collections.unmodifiableMap(trNodesFrozen);
         this.worldTourDropPkg = Collections.unmodifiableMap(loadSingleCol("WorldTourLocalConfig.bytes", 1, "iiiiiiiiiiiiiiiiiiiiiii", 15));
-        this.refineProduces = List.copyOf(loadRefineProduces());
+        this.refineProduces = Compat.copyList(loadRefineProduces());
         this.refinePropValues = Collections.unmodifiableMap(loadSingleCol("RefinePropsValueConfig.bytes", 1, "isiiiii", 3));
         this.gardenBlocks = Collections.unmodifiableMap(loadGardenBlocks());
-        this.allFoodWorkshopIds = List.copyOf(loadKeyIds("FoodWorkShopConfig.bytes", 1, "isiii", -1, -1));
+        this.allFoodWorkshopIds = Compat.copyList(loadKeyIds("FoodWorkShopConfig.bytes", 1, "isiii", -1, -1));
         this.foodProduces = Collections.unmodifiableMap(loadFoodProduces());
         this.eventRewards = Collections.unmodifiableMap(loadEventRewards());
 
@@ -670,7 +670,7 @@ public final class GameTables {
         this.formQualityCosts = Collections.unmodifiableMap(loadFormQualityCosts());
         Map<Integer, TravelAlbumPageCfg> albumMap = loadTravelAlbumPages();
         this.travelAlbumPages = Collections.unmodifiableMap(albumMap);
-        this.allTravelAlbumPageIds = List.copyOf(albumMap.keySet());
+        this.allTravelAlbumPageIds = Compat.copyList(albumMap.keySet());
         Map<Integer, Integer> pToPage = new LinkedHashMap<>();
         Map<Integer, Integer> albumDrops = new LinkedHashMap<>();
         for (TravelAlbumPageCfg ap : albumMap.values()) {
@@ -688,21 +688,21 @@ public final class GameTables {
         loadNekoFashionStarRewards(starRwMap);
         this.fashionStarRewards = Collections.unmodifiableMap(starRwMap);
         this.fashionHandbooks = Collections.unmodifiableMap(loadFashionHandbooks());
-        this.specGroups = List.copyOf(loadSpecGroups());
+        this.specGroups = Compat.copyList(loadSpecGroups());
         this.specJackpots = Collections.unmodifiableMap(loadSpecJackpots());
-        this.chipWorshipAwards = List.copyOf(loadChipWorshipAwards());
+        this.chipWorshipAwards = Compat.copyList(loadChipWorshipAwards());
 
         this.arenaConfigs = Collections.unmodifiableMap(loadArenaConfigs());
         this.arenaPrices = Collections.unmodifiableMap(loadArenaPrices());
         this.arenaRefreshCosts = Collections.unmodifiableMap(loadArenaRefreshCosts());
-        this.dailyArenaMusics = List.copyOf(loadDailyArenaMusics());
-        this.employRefreshTimes = List.copyOf(loadTimeWindows("EmployWorkRefreshTimeConfig.bytes"));
-        this.randomEventRefreshTimes = List.copyOf(loadTimeWindows("RandomEventRefreshTimeConfig.bytes"));
+        this.dailyArenaMusics = Compat.copyList(loadDailyArenaMusics());
+        this.employRefreshTimes = Compat.copyList(loadTimeWindows("EmployWorkRefreshTimeConfig.bytes"));
+        this.randomEventRefreshTimes = Compat.copyList(loadTimeWindows("RandomEventRefreshTimeConfig.bytes"));
         this.tourConfigs = Collections.unmodifiableMap(loadTourConfigs());
         this.tourItemAdds = Collections.unmodifiableMap(loadSingleCol("TourItemConfig.bytes", 1, "ii", 1));
         this.videoCountRefreshItems = Collections.unmodifiableMap(loadSingleCol("VedioUploadCountRefreshConfig.bytes", 1, "iii", 1));
-        this.videoUploadAwards = List.copyOf(loadVideoUploadAwards());
-        this.videoPublishCosts = List.copyOf(loadVideoPublishCosts());
+        this.videoUploadAwards = Compat.copyList(loadVideoUploadAwards());
+        this.videoPublishCosts = Compat.copyList(loadVideoPublishCosts());
         this.monthCards = Collections.unmodifiableMap(loadMonthCards());
         this.mallItems = Collections.unmodifiableMap(loadMallItems());
         this.mallLimitRules = Collections.unmodifiableMap(loadMallLimitRules());
@@ -717,15 +717,15 @@ public final class GameTables {
         this.normalShopSchedules = Collections.unmodifiableMap(loadNormalShopSchedules(shopSlotsByType));
         this.normalShopsByType = Collections.unmodifiableMap(shopSlotsByType);
         this.workAbilityConfigs = Collections.unmodifiableMap(loadWorkAbilityConfigs());
-        this.hearsays = List.copyOf(loadHearsays());
+        this.hearsays = Compat.copyList(loadHearsays());
         this.playerFrameUnlockIds = Collections.unmodifiableMap(loadPlayerFrameUnlocks());
-        this.workAbilityLevels = List.copyOf(loadWorkAbilityLevels());
+        this.workAbilityLevels = Compat.copyList(loadWorkAbilityLevels());
         this.plotChaptersNew = Collections.unmodifiableMap(loadPlotChaptersNew());
-        this.randomPlotPools = List.copyOf(loadRandomPlotPools());
+        this.randomPlotPools = Compat.copyList(loadRandomPlotPools());
         this.smeltNekoProds = Collections.unmodifiableMap(loadSmeltNekoProds());
         this.feedPropsByItemId = Collections.unmodifiableMap(loadFeedPropsByItemId());
-        this.prayPowerComps = List.copyOf(loadPrayPowerComps());
-        this.travelTimesRewards = List.copyOf(loadTravelTimesRewards());
+        this.prayPowerComps = Compat.copyList(loadPrayPowerComps());
+        this.travelTimesRewards = Compat.copyList(loadTravelTimesRewards());
         this.generalRewards = Collections.unmodifiableMap(loadGeneralRewards());
         Map<Integer, Integer> prayCostMap = new LinkedHashMap<>();
         Map<Integer, Integer> finishRewMap = new LinkedHashMap<>();
@@ -1207,7 +1207,7 @@ public final class GameTables {
         Path p = protoEnumsPath;
         if (!Files.exists(p)) return;
         try {
-            String json = Files.readString(p, StandardCharsets.UTF_8);
+            String json = Compat.readString(p);
             int idx = 0;
             while ((idx = json.indexOf('"', idx)) >= 0) {
                 int end = json.indexOf('"', idx + 1);
@@ -1303,7 +1303,7 @@ public final class GameTables {
             if (r.i(10) > 0 && r.i(11) > 0) list.add(new CostItem(3, r.i(10), r.i(11)));
             if (r.i(12) > 0 && r.i(13) > 0) list.add(new CostItem(r.i(12), 0, r.i(13)));
             if (!list.isEmpty()) {
-                res.put(r.i(1) + "_" + r.i(2), List.copyOf(list));
+                res.put(r.i(1) + "_" + r.i(2), Compat.copyList(list));
             }
         }
         return res;
@@ -1321,7 +1321,7 @@ public final class GameTables {
             }
             List<Integer> bornActions = parseIntList(r.s(58), ",");
             res.put(id, new NekoBasicCfg(id, nm, r.i(2), r.i(11), r.i(12), r.i(14), r.i(15),
-                    r.i(45) != 0, r.i(51) != 0, List.copyOf(favs), List.copyOf(bornActions)));
+                    r.i(45) != 0, r.i(51) != 0, Compat.copyList(favs), Compat.copyList(bornActions)));
             if (!nm.isEmpty()) {
                 idToName.putIfAbsent(id, nm);
                 nameToId.putIfAbsent(nm, id);
@@ -1343,7 +1343,7 @@ public final class GameTables {
     private void loadFunctionRules(List<Integer> all, List<Integer> starter, List<FunctionUnlockRule> rules) {
         String types = "iisiiiiiiiiiiisiiiiiiiiis"; // 26 fields: Wait check NewFunctionConfig len=26
         // Rebuild exact 26 chars: 0i,1i,2s,3..13(i*11),14s,15..24(i*10),25s -> 2+1+11+1+10+1=26
-        types = "iis" + "i".repeat(11) + "s" + "i".repeat(10) + "s";
+        types = "iis" + Compat.repeat("i", 11) + "s" + Compat.repeat("i", 10) + "s";
         for (TableRow r : readTable("NewFunctionConfig.bytes", 1, types)) {
             int id = r.i(0);
             all.add(id);
@@ -1358,12 +1358,12 @@ public final class GameTables {
 
     private Map<Integer, EntrustQuestCfg> loadEntrustQuests() {
         Map<Integer, EntrustQuestCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("EntrustQuestConfig.bytes", 1, "i".repeat(21))) {
+        for (TableRow r : readTable("EntrustQuestConfig.bytes", 1, Compat.repeat("i", 21))) {
             List<Integer> subs = new ArrayList<>();
             for (int c = 16; c <= 19; c++) {
                 if (r.i(c) > 0) subs.add(r.i(c));
             }
-            res.put(r.i(0), new EntrustQuestCfg(r.i(0), r.i(2), List.copyOf(subs),
+            res.put(r.i(0), new EntrustQuestCfg(r.i(0), r.i(2), Compat.copyList(subs),
                     r.i(6), r.i(7), r.i(8), r.i(9), r.i(10), r.i(11),
                     r.i(12), r.i(13), r.i(14), r.i(4), r.i(20)));
         }
@@ -1390,7 +1390,7 @@ public final class GameTables {
             addIfPositive(hangs, r.i(40), r.i(41), r.i(42));
             addIfPositive(hangs, r.i(44), r.i(45), r.i(46));
             addIfPositive(hangs, r.i(48), r.i(49), r.i(50));
-            List<PveConditionCfg> conds = List.of(
+            List<PveConditionCfg> conds = Compat.listOf(
                     new PveConditionCfg(r.i(19), r.i(20), r.i(21)),
                     new PveConditionCfg(r.i(23), r.i(24), r.i(25)),
                     new PveConditionCfg(r.i(27), r.i(28), r.i(29))
@@ -1398,7 +1398,7 @@ public final class GameTables {
             int[] pTimes = new int[]{r.i(13), r.i(15), r.i(17)};
             int[] pScores = new int[]{r.i(14), r.i(16), r.i(18)};
             res.put(r.i(0), new PveLevelCfg(r.i(0), r.i(1), r.i(4), r.i(5), r.i(7), r.i(8),
-                    pTimes, pScores, conds, List.copyOf(firsts), List.copyOf(hangs),
+                    pTimes, pScores, conds, Compat.copyList(firsts), Compat.copyList(hangs),
                     r.i(52), r.i(53), r.i(63), r.i(65), r.i(66), r.i(67), r.i(68)));
         }
         return res;
@@ -1464,7 +1464,7 @@ public final class GameTables {
             res.put(r.i(0), new WorkCfg(r.i(0), r.i(2), dur, r.i(4),
                     r.i(5), gold[0], Math.max(gold[0], gold[1]),
                     r.i(7), drop[0], drop[1], drop[2],
-                    List.copyOf(abEarns), r.i(11)));
+                    Compat.copyList(abEarns), r.i(11)));
         }
         return res;
     }
@@ -1487,7 +1487,7 @@ public final class GameTables {
             addIfPositive(list, r.i(5), r.i(6), r.i(7));
             addIfPositive(list, r.i(9), r.i(10), r.i(11));
             addIfPositive(list, r.i(13), r.i(14), r.i(15));
-            res.put(r.i(0), new SevenDayRewardCfg(r.i(0), List.copyOf(list)));
+            res.put(r.i(0), new SevenDayRewardCfg(r.i(0), Compat.copyList(list)));
         }
         return res;
     }
@@ -1521,7 +1521,7 @@ public final class GameTables {
                         0f, 0f, 0f, 0f, 1, r.i(11), r.f(12)));
             } else {
                 res.put(id, new DanceCourseCfg(id, false, r.i(3), r.i(4), r.i(5), r.i(6), r.i(7), r.i(8),
-                        parseWeightedIds(r.s(9)), List.of(), 0,
+                        parseWeightedIds(r.s(9)), Compat.listOf(), 0,
                         r.f(10), r.f(11), r.f(12), r.f(13), r.i(14), r.i(15), r.f(16)));
             }
         }
@@ -1598,7 +1598,7 @@ public final class GameTables {
             int jpId = 0;
             try { if (!r.s(3).isEmpty()) jpId = Integer.parseInt(r.s(3).trim()); } catch (NumberFormatException ignored) {}
             CatBasicCfg cfg = new CatBasicCfg(r.i(0), jpId, r.i(9),
-                    r.i(8), List.copyOf(foods), r.i(21));
+                    r.i(8), Compat.copyList(foods), r.i(21));
             byId.put(cfg.id(), cfg);
             if (cfg.propId() > 0) byProp.put(cfg.propId(), cfg);
         }
@@ -1628,7 +1628,7 @@ public final class GameTables {
             List<CostItem> active = new ArrayList<>();
             // 激活消耗只读 activeproptype/activepropparam/activepropcount (cols 3..5)
             addIfPositive(active, r.i(3), r.i(4), r.i(5));
-            activeOut.put(propId, List.copyOf(active));
+            activeOut.put(propId, Compat.copyList(active));
             if (r.i(6) > 0 && r.i(7) > 0) {
                 transOut.put(propId, new CostItem(3, r.i(6), r.i(7)));
             }
@@ -1643,7 +1643,7 @@ public final class GameTables {
             addIfPositive(list, r.i(6), r.i(7), r.i(8));
             addIfPositive(list, r.i(9), r.i(10), r.i(11));
             addIfPositive(list, r.i(12), r.i(13), r.i(14));
-            res.put(r.i(1) + "_" + r.i(2), List.copyOf(list));
+            res.put(r.i(1) + "_" + r.i(2), Compat.copyList(list));
         }
         return res;
     }
@@ -1665,11 +1665,11 @@ public final class GameTables {
 
     private Map<String, List<CostItem>> loadFetterLevelCosts() {
         Map<String, List<CostItem>> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("FetterLevelConfig.bytes", 1, "i".repeat(33))) {
+        for (TableRow r : readTable("FetterLevelConfig.bytes", 1, Compat.repeat("i", 33))) {
             List<CostItem> list = new ArrayList<>();
             addIfPositive(list, r.i(4), r.i(5), r.i(6));
             if (r.i(7) > 0 && r.i(8) > 0) list.add(new CostItem(r.i(7), 0, r.i(8)));
-            res.put(r.i(1) + "_" + r.i(2), List.copyOf(list));
+            res.put(r.i(1) + "_" + r.i(2), Compat.copyList(list));
         }
         return res;
     }
@@ -1681,7 +1681,7 @@ public final class GameTables {
             addIfPositive(list, r.i(9), r.i(10), r.i(11));
             addIfPositive(list, r.i(12), r.i(13), r.i(14));
             if (r.i(15) > 0 && r.i(16) > 0) list.add(new CostItem(r.i(15), 0, r.i(16)));
-            res.put(r.i(1) + "_" + r.i(2), List.copyOf(list));
+            res.put(r.i(1) + "_" + r.i(2), Compat.copyList(list));
         }
         return res;
     }
@@ -1697,7 +1697,7 @@ public final class GameTables {
 
     private Map<Integer, List<CostItem>> loadBuildUnlockCosts() {
         Map<Integer, List<CostItem>> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("BuildConfig.bytes", 1, "issss" + "i".repeat(20))) {
+        for (TableRow r : readTable("BuildConfig.bytes", 1, "issss" + Compat.repeat("i", 20))) {
             int id = r.i(0);
             if (!r.s(1).isEmpty()) {
                 idToName.putIfAbsent(id, r.s(1));
@@ -1707,7 +1707,7 @@ public final class GameTables {
             addIfPositive(list, r.i(16), r.i(17), r.i(18));
             addIfPositive(list, r.i(19), r.i(20), r.i(21));
             addIfPositive(list, r.i(22), r.i(23), r.i(24));
-            res.put(id, List.copyOf(list));
+            res.put(id, Compat.copyList(list));
         }
         return res;
     }
@@ -1719,7 +1719,7 @@ public final class GameTables {
             addIfPositive(list, r.i(14), r.i(15), r.i(16));
             addIfPositive(list, r.i(17), r.i(18), r.i(19));
             addIfPositive(list, r.i(20), r.i(21), r.i(22));
-            res.put(r.i(0), List.copyOf(list));
+            res.put(r.i(0), Compat.copyList(list));
         }
         return res;
     }
@@ -1855,7 +1855,7 @@ public final class GameTables {
 
     private Map<Integer, TravelTutorialRewardCfg> loadTravelTutorialRewards() {
         Map<Integer, TravelTutorialRewardCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("TravelTutorialRewardsConfig.bytes", 1, "i".repeat(26))) {
+        for (TableRow r : readTable("TravelTutorialRewardsConfig.bytes", 1, Compat.repeat("i", 26))) {
             List<CostItem> props = new ArrayList<>();
             for (int k = 0; k < 4; k++) {
                 int pid = r.i(9 + k * 2), cnt = r.i(10 + k * 2);
@@ -1866,7 +1866,7 @@ public final class GameTables {
                 if (r.i(k) > 0) specs.add(r.i(k));
             }
             res.put(r.i(0), new TravelTutorialRewardCfg(r.i(0), r.i(1), r.i(2), r.i(3), r.i(4),
-                    r.i(5), r.i(6), r.i(7), r.i(8), List.copyOf(props), List.copyOf(specs),
+                    r.i(5), r.i(6), r.i(7), r.i(8), Compat.copyList(props), Compat.copyList(specs),
                     r.i(22), r.i(23), r.i(24), r.i(25)));
         }
         return res;
@@ -1926,21 +1926,21 @@ public final class GameTables {
 
     private Map<Integer, FoodProduceCfg> loadFoodProduces() {
         Map<Integer, FoodProduceCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("FoodWorkShopProduce.bytes", 1, "iisisi" + "i".repeat(14))) {
+        for (TableRow r : readTable("FoodWorkShopProduce.bytes", 1, "iisisi" + Compat.repeat("i", 14))) {
             List<CostItem> costs = new ArrayList<>();
             for (int k = 0; k < 4; k++) {
                 int c = 5 + k * 3;
                 addIfPositive(costs, r.i(c), r.i(c + 1), r.i(c + 2));
             }
             int dur = r.i(18) > 0 ? r.i(18) : commonInt("COOKHOUSE_NEKO_WORK_TIME", 3600);
-            res.put(r.i(0), new FoodProduceCfg(r.i(0), r.i(1), List.copyOf(costs), dur, r.i(19)));
+            res.put(r.i(0), new FoodProduceCfg(r.i(0), r.i(1), Compat.copyList(costs), dur, r.i(19)));
         }
         return res;
     }
 
     private Map<Integer, EventRewardCfg> loadEventRewards() {
         Map<Integer, EventRewardCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("EventAllocationConfig.bytes", 1, "iiiss" + "i".repeat(28))) {
+        for (TableRow r : readTable("EventAllocationConfig.bytes", 1, "iiiss" + Compat.repeat("i", 28))) {
             CostItem rw1 = optCost(r.i(9), r.i(10), r.i(11));
             CostItem br1 = optCost(r.i(12), r.i(13), r.i(14));
             CostItem rw2 = optCost(r.i(15), r.i(16), r.i(17));
@@ -1953,7 +1953,7 @@ public final class GameTables {
     }
 
     private void loadAlchemyRecipes(Map<Integer, AlchemyRecipeCfg> byId, Map<Integer, AlchemyRecipeCfg> byFormulaId) {
-        for (TableRow r : readTable("AlchemyConfig.bytes", 1, "iisiss" + "i".repeat(22))) {
+        for (TableRow r : readTable("AlchemyConfig.bytes", 1, "iisiss" + Compat.repeat("i", 22))) {
             List<CostItem> mats = new ArrayList<>();
             for (int k = 0; k < 5; k++) {
                 int c = 11 + k * 3;
@@ -1962,7 +1962,7 @@ public final class GameTables {
                 }
             }
             AlchemyRecipeCfg cfg = new AlchemyRecipeCfg(r.i(0), r.i(1), r.i(3), r.i(6), r.i(7),
-                    r.i(8), r.i(9), List.copyOf(mats), r.i(26), r.i(27));
+                    r.i(8), r.i(9), Compat.copyList(mats), r.i(26), r.i(27));
             byId.put(cfg.id(), cfg);
             if (cfg.formulaId() > 0) byFormulaId.put(cfg.formulaId(), cfg);
         }
@@ -1982,19 +1982,19 @@ public final class GameTables {
             List<CostItem> list = new ArrayList<>();
             if (r.i(5) > 0 && r.i(6) > 0) list.add(new CostItem(3, r.i(5), r.i(6)));
             if (r.i(7) > 0 && r.i(8) > 0) list.add(new CostItem(r.i(7), 0, r.i(8)));
-            res.put(r.i(1) + "_" + r.i(3), List.copyOf(list));
+            res.put(r.i(1) + "_" + r.i(3), Compat.copyList(list));
         }
         return res;
     }
 
     private Map<Integer, CatGodRewardCfg> loadCatGodRewards() {
         Map<Integer, CatGodRewardCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("CatGodRewardconfig.bytes", 1, "i".repeat(11))) {
+        for (TableRow r : readTable("CatGodRewardconfig.bytes", 1, Compat.repeat("i", 11))) {
             List<CostItem> list = new ArrayList<>();
             addIfPositive(list, r.i(2), r.i(3), r.i(4));
             addIfPositive(list, r.i(5), r.i(6), r.i(7));
             addIfPositive(list, r.i(8), r.i(9), r.i(10));
-            res.put(r.i(0), new CatGodRewardCfg(r.i(0), r.i(1), List.copyOf(list)));
+            res.put(r.i(0), new CatGodRewardCfg(r.i(0), r.i(1), Compat.copyList(list)));
         }
         return res;
     }
@@ -2040,7 +2040,7 @@ public final class GameTables {
             for (int c = 3; c <= 7; c++) {
                 if (r.i(c) > 0) sids.add(r.i(c));
             }
-            res.add(new SpecGroupCfg(r.i(0), r.i(1), List.copyOf(sids), r.i(8), r.i(9), r.i(10)));
+            res.add(new SpecGroupCfg(r.i(0), r.i(1), Compat.copyList(sids), r.i(8), r.i(9), r.i(10)));
         }
         return res;
     }
@@ -2073,7 +2073,7 @@ public final class GameTables {
     }
 
     private static List<Integer> parseIntList(String str, String regexSep) {
-        if (str == null || str.isEmpty()) return List.of();
+        if (str == null || str.isEmpty()) return Compat.listOf();
         List<Integer> list = new ArrayList<>();
         for (String part : str.split(regexSep)) {
             String t = part.trim();
@@ -2084,7 +2084,7 @@ public final class GameTables {
     }
 
     private static List<WeightedId> parseWeightedIds(String str) {
-        if (str == null || str.isEmpty()) return List.of();
+        if (str == null || str.isEmpty()) return Compat.listOf();
         List<WeightedId> list = new ArrayList<>();
         for (String seg : str.split(";")) {
             String t = seg.trim();
@@ -2104,8 +2104,8 @@ public final class GameTables {
         if (str == null || str.isEmpty()) return res;
         String[] p = str.split(sep);
         try {
-            if (p.length >= 1 && !p[0].isBlank()) res[0] = Integer.parseInt(p[0].trim());
-            if (p.length >= 2 && !p[1].isBlank()) res[1] = Integer.parseInt(p[1].trim());
+            if (p.length >= 1 && !Compat.isBlank(p[0])) res[0] = Integer.parseInt(p[0].trim());
+            if (p.length >= 2 && !Compat.isBlank(p[1])) res[1] = Integer.parseInt(p[1].trim());
         } catch (NumberFormatException ignored) {}
         return res;
     }
@@ -2115,9 +2115,9 @@ public final class GameTables {
         if (str == null || str.isEmpty()) return res;
         String[] p = str.split(sep);
         try {
-            if (p.length >= 1 && !p[0].isBlank()) res[0] = Integer.parseInt(p[0].trim());
-            if (p.length >= 2 && !p[1].isBlank()) res[1] = Integer.parseInt(p[1].trim());
-            if (p.length >= 3 && !p[2].isBlank()) res[2] = Integer.parseInt(p[2].trim());
+            if (p.length >= 1 && !Compat.isBlank(p[0])) res[0] = Integer.parseInt(p[0].trim());
+            if (p.length >= 2 && !Compat.isBlank(p[1])) res[1] = Integer.parseInt(p[1].trim());
+            if (p.length >= 3 && !Compat.isBlank(p[2])) res[2] = Integer.parseInt(p[2].trim());
         } catch (NumberFormatException ignored) {}
         return res;
     }
@@ -2142,7 +2142,7 @@ public final class GameTables {
     }
 
     public NekoFormCfg primaryFormOf(int nekoId) {
-        List<NekoFormCfg> forms = nekoFormsByNeko.getOrDefault(nekoId, List.of());
+        List<NekoFormCfg> forms = nekoFormsByNeko.getOrDefault(nekoId, Compat.listOf());
         for (NekoFormCfg fc : forms) {
             if (fc.formId() == 1 && fc.exFormId() == 0) return fc;
         }
@@ -2159,10 +2159,10 @@ public final class GameTables {
             }
         }
         if (ids.isEmpty()) {
-            List<Integer> allF = nekoFashions.getOrDefault(nekoId, List.of());
+            List<Integer> allF = nekoFashions.getOrDefault(nekoId, Compat.listOf());
             if (!allF.isEmpty() && allF.get(0) > 0) ids.add(allF.get(0));
         }
-        return List.copyOf(ids);
+        return Compat.copyList(ids);
     }
 
     public int strengthAddPercentForExp(int totalStrength) {
@@ -2206,7 +2206,7 @@ public final class GameTables {
 
     private Map<String, NekoAppearRateCfg> loadNekoAppearRates() {
         Map<String, NekoAppearRateCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("NekoAppearRateConfig.bytes", 1, "i".repeat(34))) {
+        for (TableRow r : readTable("NekoAppearRateConfig.bytes", 1, Compat.repeat("i", 34))) {
             int[] tr = new int[12];
             for (int k = 0; k < 12; k++) tr[k] = r.i(20 + k);
             res.put(r.i(1) + "_" + r.i(2) + "_" + r.i(3), new NekoAppearRateCfg(
@@ -2335,7 +2335,7 @@ public final class GameTables {
 
     private Map<String, NekoGameAttrCfg> loadNekoGameAttrs() {
         Map<String, NekoGameAttrCfg> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("NekoGameLevelExp.bytes", 1, "i".repeat(19))) {
+        for (TableRow r : readTable("NekoGameLevelExp.bytes", 1, Compat.repeat("i", 19))) {
             int[] tags = new int[12];
             for (int t = 0; t < 12; t++) tags[t] = r.i(3 + t);
             res.put(r.i(1) + "_" + r.i(2), new NekoGameAttrCfg(r.i(1), r.i(2),
@@ -2347,7 +2347,7 @@ public final class GameTables {
     private void loadNekoForms(Map<Integer, List<NekoFormCfg>> byNeko, Map<Integer, NekoFormCfg> byFashion) {
         for (TableRow r : readTable("NekoFormFashionConfig.bytes", 1, "iiiisiisiisssss")) {
             List<Integer> parts = parseIntList(r.s(7), ",");
-            NekoFormCfg cfg = new NekoFormCfg(r.i(0), r.i(1), r.i(2), r.i(3), r.i(5), r.i(6), List.copyOf(parts));
+            NekoFormCfg cfg = new NekoFormCfg(r.i(0), r.i(1), r.i(2), r.i(3), r.i(5), r.i(6), Compat.copyList(parts));
             byNeko.computeIfAbsent(cfg.nekoId(), k -> new ArrayList<>()).add(cfg);
             if (cfg.fashionId() > 0) byFashion.put(cfg.fashionId(), cfg);
         }
@@ -2407,7 +2407,7 @@ public final class GameTables {
     }
 
     private static int parseClockSec(String hhmm, int def) {
-        if (hhmm == null || hhmm.isBlank()) return def;
+        if (hhmm == null || Compat.isBlank(hhmm)) return def;
         String[] p = hhmm.trim().split(":");
         try {
             int h = Integer.parseInt(p[0].trim());
@@ -2437,7 +2437,7 @@ public final class GameTables {
                 if (kv[0] > 0 && kv[1] > 0) items.add(new CostItem(3, kv[0], kv[1]));
             }
             res.add(new VideoUploadAwardCfg(r.i(0), r.i(1), r.i(2), gr[0], Math.max(gr[0], gr[1]),
-                    List.copyOf(items), r.i(5)));
+                    Compat.copyList(items), r.i(5)));
         }
         return res;
     }
@@ -2513,14 +2513,14 @@ public final class GameTables {
             for (int c = 3; c <= 8; c++) {
                 if (r.i(c) > 0) photoIds.add(r.i(c));
             }
-            res.put(r.i(0), new TravelAlbumPageCfg(r.i(0), r.i(1), r.i(2), List.copyOf(photoIds), r.i(9)));
+            res.put(r.i(0), new TravelAlbumPageCfg(r.i(0), r.i(1), r.i(2), Compat.copyList(photoIds), r.i(9)));
         }
         return res;
     }
 
     private static List<WorkAbilityEarnCfg> parseWorkAbilityEarns(String raw) {
         List<WorkAbilityEarnCfg> list = new ArrayList<>();
-        if (raw == null || raw.isBlank()) return list;
+        if (raw == null || Compat.isBlank(raw)) return list;
         for (String seg : raw.split(";")) {
             String s = seg.trim();
             if (s.isEmpty()) continue;
@@ -2545,17 +2545,17 @@ public final class GameTables {
             LinkedHashSet<Integer> ids = new LinkedHashSet<>();
             for (ShopSlotCfg slot : slots) {
                 if (slot.refreshNum() > 0) {
-                    ids.addAll(shopItemsByType.getOrDefault(slot.id(), List.of()));
+                    ids.addAll(shopItemsByType.getOrDefault(slot.id(), Compat.listOf()));
                 }
             }
             if (ids.isEmpty()) {
                 for (ShopSlotCfg slot : slots) {
-                    ids.addAll(shopItemsByType.getOrDefault(slot.id(), List.of()));
+                    ids.addAll(shopItemsByType.getOrDefault(slot.id(), Compat.listOf()));
                 }
             }
-            if (!ids.isEmpty()) return List.copyOf(ids);
+            if (!ids.isEmpty()) return Compat.copyList(ids);
         }
-        return shopItemsByType.getOrDefault(shopType, List.of());
+        return shopItemsByType.getOrDefault(shopType, Compat.listOf());
     }
 
     /** Resolves reward_data reward_type for a CommodityConfig.propid. */
@@ -2622,7 +2622,7 @@ public final class GameTables {
 
     private List<TravelTimesRewardCfg> loadTravelTimesRewards() {
         List<TravelTimesRewardCfg> res = new ArrayList<>();
-        for (TableRow r : readTable("TravelTimesRewardsConfig.bytes", 1, "i".repeat(22))) {
+        for (TableRow r : readTable("TravelTimesRewardsConfig.bytes", 1, Compat.repeat("i", 22))) {
             List<CostItem> props = new ArrayList<>();
             for (int k = 0; k < 4; k++) {
                 int pid = r.i(7 + k * 2), cnt = r.i(8 + k * 2);
@@ -2633,19 +2633,19 @@ public final class GameTables {
                 if (r.i(k) > 0) specs.add(r.i(k));
             }
             res.add(new TravelTimesRewardCfg(r.i(0), r.i(1), r.i(2), r.i(3), r.i(4),
-                    r.i(5), r.i(6), List.copyOf(props), List.copyOf(specs), r.i(20), r.i(21)));
+                    r.i(5), r.i(6), Compat.copyList(props), Compat.copyList(specs), r.i(20), r.i(21)));
         }
         return res;
     }
 
     private Map<Integer, List<CostItem>> loadGeneralRewards() {
         Map<Integer, List<CostItem>> res = new LinkedHashMap<>();
-        for (TableRow r : readTable("GeneralRewards.bytes", 1, "i".repeat(16))) {
+        for (TableRow r : readTable("GeneralRewards.bytes", 1, Compat.repeat("i", 16))) {
             List<CostItem> list = new ArrayList<>();
             for (int k = 0; k < 5; k++) {
                 addIfPositive(list, r.i(1 + k * 3), r.i(2 + k * 3), r.i(3 + k * 3));
             }
-            res.put(r.i(0), List.copyOf(list));
+            res.put(r.i(0), Compat.copyList(list));
         }
         return res;
     }
@@ -2703,7 +2703,7 @@ public final class GameTables {
         List<RandomPlotPoolCfg> res = new ArrayList<>();
         for (TableRow r : readTable("RandomPlotSectionPool.bytes", 1, "iiiiisss")) {
             res.add(new RandomPlotPoolCfg(r.i(0), r.i(1), r.i(2), r.i(3), r.i(4),
-                    List.copyOf(parseIntList(r.s(5), "[,;]"))));
+                    Compat.copyList(parseIntList(r.s(5), "[,;]"))));
         }
         return res;
     }

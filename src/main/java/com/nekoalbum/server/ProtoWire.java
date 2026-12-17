@@ -119,7 +119,7 @@ public final class ProtoWire {
 
         public List<Integer> getIntList(int fieldNo) {
             List<Object> list = map.get(fieldNo);
-            if (list == null) return List.of();
+            if (list == null) return Compat.listOf();
             List<Integer> res = new ArrayList<>(list.size());
             for (Object o : list) {
                 if (o instanceof Long l) res.add(l.intValue());
@@ -136,7 +136,7 @@ public final class ProtoWire {
 
         public List<byte[]> getBytesList(int fieldNo) {
             List<Object> list = map.get(fieldNo);
-            if (list == null) return List.of();
+            if (list == null) return Compat.listOf();
             List<byte[]> res = new ArrayList<>(list.size());
             for (Object o : list) {
                 if (o instanceof byte[] b) res.add(b);

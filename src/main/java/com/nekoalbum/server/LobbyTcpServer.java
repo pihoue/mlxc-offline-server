@@ -19,7 +19,11 @@ public final class LobbyTcpServer {
     private final GameTables tables;
     private final AccountManager accounts;
     private final PayloadBuilders builders;
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "tcp-lobby-worker");
+        t.setDaemon(true);
+        return t;
+    });
     private volatile ServerSocket serverSocket;
     private volatile boolean running = false;
 
@@ -36,7 +40,7 @@ public final class LobbyTcpServer {
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(bindHost, port), 128);
         running = true;
-        Thread.ofVirtual().name("tcp-lobby-acceptor").start(() -> {
+        Thread acceptor = new Thread(() -> {
             while (running) {
                 try {
                     Socket sock = serverSocket.accept();
@@ -46,7 +50,9 @@ public final class LobbyTcpServer {
                     if (running) System.err.println("[TCP-LOBBY] Accept error: " + e.getMessage());
                 }
             }
-        });
+        }, "tcp-lobby-acceptor");
+        acceptor.setDaemon(true);
+        acceptor.start();
     }
 
     public void stop() {
@@ -183,7 +189,7 @@ public final class LobbyTcpServer {
                 String name = f.getString(1, "LocalPlayer").trim();
                 if (name.length() > 20) name = name.substring(0, 20);
                 int iconId = f.getInt(2, 1);
-                if (!name.isBlank()) save.put("player_name", name);
+                if (!Compat.isBlank(name)) save.put("player_name", name);
                 save.put("icon_id", (long) iconId);
                 sendPacket(out, 20004, ProtoWire.resultOkInt(), seqId);
             }
@@ -194,7 +200,7 @@ public final class LobbyTcpServer {
                 save.put("master_nekomm", (long) starterTypeId * 1000L + 1L);
                 save.put("role_created", true);
                 save.put("new_create", true);
-                if (save.getString("player_name", "").isBlank()) {
+                if (Compat.isBlank(save.getString("player_name", ""))) {
                     save.put("player_name", "新晋铲屎官");
                 }
                 byte[] rsp = builders.buildCreateCharacterRsp(sessionAcc[0], save);
@@ -254,7 +260,7 @@ public final class LobbyTcpServer {
                     if (!remaining.isEmpty()) {
                         updateEntrustProgress(save, 1, 0, 1); // EQT_FEED_CAT
                         boolean dqChg = advanceDailyQuestByType(save, 16, 1); // DQT_FEED_CAT
-                        feedSync = builders.buildPlayerDataSync(save, remaining, List.of(), List.of(),
+                        feedSync = builders.buildPlayerDataSync(save, remaining, Compat.listOf(), Compat.listOf(),
                                 false, false, true, false, dqChg, false);
                     }
                 }
@@ -309,7 +315,7 @@ public final class LobbyTcpServer {
                         .toByteArray();
                 sendPacket(out, 3006, rsp, seqId);
                 if (advanceDailyQuestByType(save, 13, 1)) { // DQT_TRAVAL_PACK
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, false, false, true, false), 0);
                 }
             }
@@ -383,7 +389,7 @@ public final class LobbyTcpServer {
                 boolean e9 = updateEntrustProgress(save, 9, touchTypeId, 1);   // EQT_NEKO_FAVOR
                 boolean dqChg = advanceDailyQuestByType(save, 12, 1);          // DQT_INTERACT
                 if (e19 || e9 || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, e19 || e9, false, dqChg, false), 0);
                 }
             }
@@ -461,7 +467,7 @@ public final class LobbyTcpServer {
                 save.setCounterMap("cattery_breed", String.valueOf(idleSlot), cid);
                 save.setLongCounterMap("cattery_end_time", String.valueOf(idleSlot), 0L);
                 sendPacket(out, 4002, ProtoWire.resultOkSint(), seqId);
-                sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                         false, false, false, true), 0);
             }
             case 4227 -> { // VISIT_NEKO_ROOM_REQ (allow visiting unowned room on island for Entrust e.g. 1010)
@@ -481,7 +487,7 @@ public final class LobbyTcpServer {
             case 3503 -> { // NK_QUEST_ENTRUST_RECEIVE_REWARD_REQ (prevent duplicate claim + verify table & subtasks for fresh_new)
                 int qid = f.getInt(1, save.getEntrustQuestId());
                 if (qid <= 0) qid = save.getEntrustQuestId();
-                if (save.getIntList("entrust_finished_quests", List.of()).contains(qid)) {
+                if (save.getIntList("entrust_finished_quests", Compat.listOf()).contains(qid)) {
                     sendPacket(out, 3504, ProtoWire.writer().writeSint(1, 1).writeInt(2, qid).toByteArray(), seqId);
                     break;
                 }
@@ -506,7 +512,7 @@ public final class LobbyTcpServer {
                     }
                 }
                 Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0).writeInt(2, qid);
                 if (cfg != null) {
                     grantEntrustReward(save, rsp, cfg.rt1(), cfg.rp1(), cfg.rc1());
@@ -529,7 +535,7 @@ public final class LobbyTcpServer {
                 }
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                 List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                         true, true, true, false, false, false), 0);
             }
 
@@ -645,7 +651,7 @@ public final class LobbyTcpServer {
                 int maxLen = Math.max(1, tables.commonInt("TEXTWORDS_POSTCARD_LIMIT", 50));
                 if (msg.length() > maxLen) msg = msg.substring(0, maxLen);
                 int editCost = tables.commonInt("EDIT_POSTCARD_COST", 5000);
-                if (!save.isFullTest() && editCost > 0 && !consumeCosts(save, List.of(new GameTables.CostItem(1, 1, editCost)))) {
+                if (!save.isFullTest() && editCost > 0 && !consumeCosts(save, Compat.listOf(new GameTables.CostItem(1, 1, editCost)))) {
                     sendPacket(out, 4264, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
@@ -687,7 +693,7 @@ public final class LobbyTcpServer {
             }
             case 3189 -> { // NK_FASHION_TAKE_OFF_ALL_REQ
                 int nk = f.getInt(1, save.getLeadNekoTypeId()), scene = f.getInt(2, 1);
-                save.setWearingFashions(nk, scene, List.of());
+                save.setWearingFashions(nk, scene, Compat.listOf());
                 sendPacket(out, 3190, builders.buildFashionListRsp(save, nk, scene, false), seqId);
             }
             case 3239 -> { // NK_FASHION_SUGGEST_WEAR_REQ (filter to owned fashions)
@@ -782,8 +788,8 @@ public final class LobbyTcpServer {
                     entrustChanged |= updateEntrustProgress(save, 43, 0, 1); // EQT_WORK_USE_SPEC
                 }
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
-                List<Integer> nekoSyncs = nekoStateChanged ? List.of(targetNekoType) : List.of();
-                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, nekoSyncs, List.of(),
+                List<Integer> nekoSyncs = nekoStateChanged ? Compat.listOf(targetNekoType) : Compat.listOf();
+                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, nekoSyncs, Compat.listOf(),
                         prayChanged, false, entrustChanged), 0);
             }
             case 3211 -> { // NK_GET_SHOP_REQ (ShopConfig.bytes -> CommodityConfig.bytes)
@@ -839,7 +845,7 @@ public final class LobbyTcpServer {
                     break;
                 }
                 Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
                 boolean creditsChanged = false;
                 List<int[]> boughtFashions = new ArrayList<>();
                 List<int[]> boughtItems = new ArrayList<>();
@@ -897,7 +903,7 @@ public final class LobbyTcpServer {
                     boolean dqChg = advanceDailyQuestByType(save, 15, totalBought); // DQT_STORE_BUY
                     Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                     List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                             true, creditsChanged, true, false, dqChg, false), 0);
                 }
             }
@@ -961,7 +967,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustProgress(save, 5, 0, times); // EQT_GASHAPON
                 boolean dqChg = advanceDailyQuestByType(save, 29, times);  // DQT_GASHAPON
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -1076,7 +1082,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustProgress(save, 4, 0, inum); // EQT_STORE_BUY
                 boolean dqChg = advanceDailyQuestByType(save, 15, inum); // DQT_STORE_BUY
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -1107,7 +1113,7 @@ public final class LobbyTcpServer {
                 sendPacket(out, 3170, ProtoWire.resultOkInt(), seqId);
             }
             case 3351 -> { // NK_ASK_PVE_INFO_REQ
-                List<Integer> passed = save.getIntList("pve_passed_ids", List.of());
+                List<Integer> passed = save.getIntList("pve_passed_ids", Compat.listOf());
                 int passingId = save.getInt("pve_passing_id", tables.allPveLevelIds.get(0));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 for (int pid : passed) rsp.writeInt(2, pid);
@@ -1116,10 +1122,10 @@ public final class LobbyTcpServer {
             }
             case 3353 -> { // NK_ASK_PVE_BEGIN_DANCE_PERFORMANCE_REQ (stage gate + HP cost + real table score/conditions)
                 List<Integer> nekos = f.getIntList(2);
-                if (nekos.isEmpty()) nekos = List.of(save.getLeadNekoTypeId());
+                if (nekos.isEmpty()) nekos = Compat.listOf(save.getLeadNekoTypeId());
                 int targetId = f.getInt(3, tables.allPveLevelIds.get(0));
                 int passingId = save.getInt("pve_passing_id", tables.allPveLevelIds.get(0));
-                List<Integer> passedBefore = save.getIntList("pve_passed_ids", List.of());
+                List<Integer> passedBefore = save.getIntList("pve_passed_ids", Compat.listOf());
                 GameTables.PveLevelCfg pcfg = tables.pveLevels.get(targetId);
                 if (!save.isFullTest() && (pcfg == null || !isNekoOwned(save, nekos.get(0)) || (targetId > passingId && !passedBefore.contains(targetId)))) {
                     sendPacket(out, 3354, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
@@ -1193,7 +1199,7 @@ public final class LobbyTcpServer {
                 boolean eChg = passed && updateEntrustProgress(save, 3, targetId, 1); // EQT_PVE_LEVEL
                 boolean dqChg = advanceDailyQuestByType(save, 11, 1); // DQT_EXPERIENCE
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -1260,12 +1266,12 @@ public final class LobbyTcpServer {
                 boolean dqChg = advanceDailyQuestByType(save, 24, times) // DQT_SWEEP_PVE
                         | advanceDailyQuestByType(save, 11, times);       // DQT_EXPERIENCE
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
             case 3451 -> { // NK_ASK_ARENA_DANCE_INFO_REQ (DailyArenaAndMusicConfig)
-                List<Integer> arenaNekos = save.getIntList("arena_neko_ids", List.of(save.getLeadNekoTypeId()));
+                List<Integer> arenaNekos = save.getIntList("arena_neko_ids", Compat.listOf(save.getLeadNekoTypeId()));
                 GameTables.DailyArenaMusicCfg dam = tables.todayArenaMusic();
                 int arenaId = save.getInt("rented_arena_id", dam != null ? dam.arenaId() : 1);
                 int musicId = dam != null ? dam.musicId() : (tables.allMusicIds.isEmpty() ? 1 : tables.allMusicIds.get(0));
@@ -1279,7 +1285,7 @@ public final class LobbyTcpServer {
                     sendPacket(out, 3454, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
-                List<Integer> arenaNekos = new ArrayList<>(save.getIntList("arena_neko_ids", List.of(save.getLeadNekoTypeId())));
+                List<Integer> arenaNekos = new ArrayList<>(save.getIntList("arena_neko_ids", Compat.listOf(save.getLeadNekoTypeId())));
                 if (idx >= 0 && idx < arenaNekos.size()) arenaNekos.set(idx, nid);
                 else if (!arenaNekos.contains(nid) && arenaNekos.size() < 5) arenaNekos.add(nid);
                 List<Long> saveList = new ArrayList<>();
@@ -1294,7 +1300,7 @@ public final class LobbyTcpServer {
                 GameTables.DailyArenaMusicCfg dam = tables.todayArenaMusic();
                 int arenaId = save.getInt("rented_arena_id", dam != null ? dam.arenaId() : 1);
                 int musicId = dam != null ? dam.musicId() : (tables.allMusicIds.isEmpty() ? 1 : tables.allMusicIds.get(0));
-                List<Integer> arenaNekos = save.getIntList("arena_neko_ids", List.of(save.getLeadNekoTypeId()));
+                List<Integer> arenaNekos = save.getIntList("arena_neko_ids", Compat.listOf(save.getLeadNekoTypeId()));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 for (int nid : arenaNekos) rsp.writeBytes(2, builders.buildSingleNekoActions(save, nid));
                 rsp.writeInt(3, musicId).writeInt(4, arenaId);
@@ -1302,7 +1308,7 @@ public final class LobbyTcpServer {
             }
             case 3461 -> { // NK_ASK_BEGIN_ARENA_DANCE_REQ (DanceBaseConfig.pvpdance_num_limit/pvpdance_hp + Action score + DanceGradeConfig)
                 List<Integer> nekos = f.getIntList(2);
-                if (nekos.isEmpty()) nekos = List.of(save.getLeadNekoTypeId());
+                if (nekos.isEmpty()) nekos = Compat.listOf(save.getLeadNekoTypeId());
                 GameTables.DailyArenaMusicCfg dam = tables.todayArenaMusic();
                 int arenaId = save.getInt("rented_arena_id", dam != null ? dam.arenaId() : 1);
                 int musicId = dam != null ? dam.musicId() : (tables.allMusicIds.isEmpty() ? 1 : tables.allMusicIds.get(0));
@@ -1338,7 +1344,7 @@ public final class LobbyTcpServer {
                 rsp.writeInt(7, nextUsed).writeInt(8, totalScore).writeInt(9, evalLv);
                 sendPacket(out, 3462, rsp.toByteArray(), seqId);
                 if (advanceDailyQuestByType(save, 17, 1)) { // DQT_DANCE
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, false, false, true, false), 0);
                 }
             }
@@ -1452,7 +1458,7 @@ public final class LobbyTcpServer {
                     sendPacket(out, 3518, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                     break;
                 }
-                if (!save.getIntList("unlocked_builds", List.of()).contains(bid)) {
+                if (!save.getIntList("unlocked_builds", Compat.listOf()).contains(bid)) {
                     List<GameTables.CostItem> costs = tables.buildUnlockCosts.get(bid);
                     if (costs != null && !consumeCosts(save, costs)) {
                         sendPacket(out, 3518, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
@@ -1554,7 +1560,7 @@ public final class LobbyTcpServer {
                     boolean eChg = updateEntrustProgress(save, 37, 0, 1); // EQT_ALCHEMY_REPO
                     boolean dqChg = advanceDailyQuestByType(save, 28, 1); // DQT_SMELT
                     if (eChg || dqChg) {
-                        sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                        sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                                 false, false, eChg, false, dqChg, false), 0);
                     }
                 }
@@ -1563,7 +1569,7 @@ public final class LobbyTcpServer {
                 int cgId = f.getInt(1, 0);
                 if (cgId > 0) {
                     save.addUniqueInt("unlocked_cgs", cgId);
-                    save.addKv(1, List.of(cgId));
+                    save.addKv(1, Compat.listOf(cgId));
                 }
                 sendPacket(out, 4212, ProtoWire.resultOkSint(), seqId);
                 if (cgId > 0) {
@@ -1575,7 +1581,7 @@ public final class LobbyTcpServer {
             case 4213 -> { // REFINE_GET_RECIPES_REQ
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0)
                         .writeSint(2, save.getInt("alchemy_daily_times", 0));
-                for (int rid : save.getIntList("alchemy_unlocked_recipes", List.of())) {
+                for (int rid : save.getIntList("alchemy_unlocked_recipes", Compat.listOf())) {
                     rsp.writeSint(3, rid);
                 }
                 sendPacket(out, 4214, rsp.toByteArray(), seqId);
@@ -1615,7 +1621,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustProgress(save, 39, 0, 1); // EQT_GARDEN_REPO
                 boolean dqChg = advanceDailyQuestByType(save, 26, 1); // DQT_GARDEN_COLLECT
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -1681,7 +1687,7 @@ public final class LobbyTcpServer {
                 sendPacket(out, 64006, rsp.toByteArray(), seqId);
                 if (gathered) {
                     boolean eChg = updateEntrustProgress(save, 38, 0, 1); // EQT_FOOD_REPO
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, true, false), 0);
                 }
             }
@@ -1764,7 +1770,7 @@ public final class LobbyTcpServer {
                     break;
                 }
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                if (!save.getIntList("sign_in_days", List.of()).contains(day)) {
+                if (!save.getIntList("sign_in_days", Compat.listOf()).contains(day)) {
                     save.addUniqueInt("sign_in_days", day);
                     GameTables.SevenDayRewardCfg cfg = tables.sevenDayRewards.get(day);
                     if (cfg != null) {
@@ -1784,7 +1790,7 @@ public final class LobbyTcpServer {
                     break;
                 }
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
-                if (!save.getIntList("cumulative_sign_in_days", List.of()).contains(day)) {
+                if (!save.getIntList("cumulative_sign_in_days", Compat.listOf()).contains(day)) {
                     save.addUniqueInt("cumulative_sign_in_days", day);
                     GameTables.SevenDayRewardCfg cfg = tables.sevenDayRewards.get(day);
                     if (cfg != null) {
@@ -1858,7 +1864,7 @@ public final class LobbyTcpServer {
                 int gid = f.getInt(1, 1);
                 String gk = String.valueOf(gid);
                 if (!save.isFullTest()) {
-                    List<Integer> finished = save.getIntList("entrust_finished_quests", List.of());
+                    List<Integer> finished = save.getIntList("entrust_finished_quests", Compat.listOf());
                     int curQid = save.getEntrustQuestId();
                     int curGrp = save.getEntrustGroupId();
                     boolean groupDone = save.getInt("entrust_group_pending_claim", 0) == gid
@@ -1884,7 +1890,7 @@ public final class LobbyTcpServer {
                     }
                 }
                 Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 Integer pkgId = tables.entrustGroupDropPkg.get(gid);
                 boolean newlyClaimed = false;
@@ -1910,7 +1916,7 @@ public final class LobbyTcpServer {
                     syncCurrentEntrustProgress(save);
                     Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                     List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                             true, true, true), 0);
                 }
             }
@@ -2097,7 +2103,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustProgress(save, 2, 0, 1); // EQT_WORK
                 boolean dqChg = advanceDailyQuestByType(save, 10, 1); // DQT_WORK
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -2109,7 +2115,7 @@ public final class LobbyTcpServer {
                 }
                 if (save.getCounterMap("employ_unlocked", String.valueOf(eid), 0) == 0) {
                     GameTables.CostItem cost = tables.employUnlockCosts.get(eid);
-                    if (cost != null && !consumeCosts(save, List.of(cost))) {
+                    if (cost != null && !consumeCosts(save, Compat.listOf(cost))) {
                         sendPacket(out, 3264, ProtoWire.writer().writeInt(1, 1).writeInt(2, eid).toByteArray(), seqId);
                         break;
                     }
@@ -2129,8 +2135,8 @@ public final class LobbyTcpServer {
                 int prog = save.getCounterMap("daily_quest_progress", qk, 0);
                 int already = save.getCounterMap("daily_quest_rewarded", qk, 0);
                 boolean newlyClaimed = already == 0 && prog >= target;
-                Map<String, Long> bagBefore = newlyClaimed ? save.getCounterMapSnapshot("backpack") : Map.of();
-                Set<Integer> fashBefore = newlyClaimed ? new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of())) : Set.of();
+                Map<String, Long> bagBefore = newlyClaimed ? save.getCounterMapSnapshot("backpack") : Compat.mapOf();
+                Set<Integer> fashBefore = newlyClaimed ? new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf())) : Compat.setOf();
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, qid).writeSint(2, 0);
                 if (newlyClaimed) {
                     save.setCounterMap("daily_quest_rewarded", qk, 1);
@@ -2144,13 +2150,13 @@ public final class LobbyTcpServer {
                     boolean eChg = updateEntrustProgress(save, 30, qid, 1); // EQT_DAILY_QUEST
                     Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                     List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                             true, true, eChg, false, true, false), 0);
                 }
             }
             case 3505 -> { // NK_QUEST_RECEIVE_ALL_REWARD_REQ
                 Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeSint(1, 0);
                 List<Integer> claimedDailyIds = new ArrayList<>();
                 for (GameTables.DailyQuestCfg dq : tables.dailyQuests.values()) {
@@ -2173,7 +2179,7 @@ public final class LobbyTcpServer {
                     for (int did : claimedDailyIds) chg |= updateEntrustProgress(save, 30, did, 1);
                     Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                     List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                             true, true, chg, false, true, false), 0);
                 }
             }
@@ -2206,7 +2212,7 @@ public final class LobbyTcpServer {
                     break;
                 }
                 boolean activatedNow = tid > 0 && save.getCounterMap("treasure_active", String.valueOf(tid), 0) == 0;
-                Map<String, Long> bagBefore = activatedNow ? save.getCounterMapSnapshot("backpack") : Map.of();
+                Map<String, Long> bagBefore = activatedNow ? save.getCounterMapSnapshot("backpack") : Compat.mapOf();
                 if (activatedNow) {
                     List<GameTables.CostItem> costs = tables.treasureActiveCosts.get(tid);
                     if (costs != null && !costs.isEmpty() && !consumeCosts(save, costs)) {
@@ -2224,7 +2230,7 @@ public final class LobbyTcpServer {
                     boolean eChg = updateEntrustProgress(save, 31, tid, 1); // EQT_ACTIVE_TREASURE
                     Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                     if (activatedNow || eChg || !changedProps.isEmpty()) {
-                        sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+                        sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                                 false, false, eChg, false, false, activatedNow), 0);
                     }
                 }
@@ -2326,7 +2332,7 @@ public final class LobbyTcpServer {
                 }
                 int needPieces = lvCfg != null ? lvCfg.propNum() : 20;
                 int piecePropId = (basicCfg != null && basicCfg.pieceId() > 0) ? basicCfg.pieceId() : 100301;
-                if (needPieces > 0 && !consumeCosts(save, List.of(new GameTables.CostItem(3, piecePropId, needPieces)))) {
+                if (needPieces > 0 && !consumeCosts(save, Compat.listOf(new GameTables.CostItem(3, piecePropId, needPieces)))) {
                     sendPacket(out, 3018, ProtoWire.writer().writeInt(1, uid).writeInt(2, curStar).toByteArray(), seqId);
                     break;
                 }
@@ -2355,7 +2361,7 @@ public final class LobbyTcpServer {
                     ProtoWire.DecodedFields inf = ProtoWire.decode(infoRaw);
                     String newName = inf.getString(2, "").trim();
                     if (newName.length() > 20) newName = newName.substring(0, 20);
-                    if (!newName.isBlank()) {
+                    if (!Compat.isBlank(newName)) {
                         save.put("player_name", newName);
                         save.put("player_named", 1L);
                         renamed = true;
@@ -2449,7 +2455,7 @@ public final class LobbyTcpServer {
                 boolean e9 = setEntrustProgress(save, 9, giftTypeId, favor);  // EQT_NEKO_FAVOR
                 boolean dqChg = advanceDailyQuestByType(save, 14, 1);         // DQT_GIVE_GIFTS
                 if (e19 || e9 || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, e19 || e9, false, dqChg, false), 0);
                 }
             }
@@ -2476,7 +2482,7 @@ public final class LobbyTcpServer {
                 eChg |= updateFashionWearEntrusts(save, nk, save.getWearingFashions(nk, 1)); // EQT 52 distance update
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                 if (eChg || !changedProps.isEmpty()) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                             false, false, eChg), 0);
                 }
             }
@@ -2525,7 +2531,7 @@ public final class LobbyTcpServer {
                 boolean eChg = applyFashionStarHandbookEntrusts(save, nk, claimedStarLvs, claimedHbIds);
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                 if (eChg || !changedProps.isEmpty()) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                             true, false, eChg), 0);
                 }
             }
@@ -2556,7 +2562,7 @@ public final class LobbyTcpServer {
                 boolean eChg = setEntrustProgress(save, 15, formId, nextQ); // EQT_FORM_QUALITY
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                 if (eChg || !changedProps.isEmpty()) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(nkId), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(nkId), Compat.listOf(),
                             false, false, eChg), 0);
                 }
             }
@@ -2645,7 +2651,7 @@ public final class LobbyTcpServer {
                         rcost = tables.danceRefreshCosts.values().stream()
                                 .reduce((first, second) -> second).orElse(null);
                     }
-                    if (rcost != null && !consumeCosts(save, List.of(rcost))) {
+                    if (rcost != null && !consumeCosts(save, Compat.listOf(rcost))) {
                         sendPacket(out, 3482, ProtoWire.writer().writeInt(1, 1).writeInt(3, nextCnt - 1).toByteArray(), seqId);
                         break;
                     }
@@ -2742,7 +2748,7 @@ public final class LobbyTcpServer {
                 }
                 sendPacket(out, 3374, rsp.toByteArray(), seqId);
                 if (advanceDailyQuestByType(save, 17, 1)) { // DQT_DANCE
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, false, false, true, false), 0);
                 }
             }
@@ -2926,7 +2932,7 @@ public final class LobbyTcpServer {
                 boolean dqChg = advanceDailyQuestByType(save, 31, 1); // DQT_GET_TRAVEL_ROUTE_REWARD
                 updateEntrustProgress(save, 59, 0, 1); // EQT_ROUTE_GIFT_REWARD
                 syncCurrentEntrustProgress(save);
-                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                         false, false, true, false, dqChg, false), 0);
             }
             case 3937 -> { // NK_SPEEDUP_TRAVEL_ROUTE_GIFT_REQ (TravelGiftSpeedTimes.bytes + EQT_TRAVEL_ROUTE_GIFT=49)
@@ -2934,7 +2940,7 @@ public final class LobbyTcpServer {
                 PayloadBuilders.TravelRouteGiftSummary gift = builders.computeTravelRouteGiftSummary(save, now);
                 GameTables.CostItem speedCost = tables.resolveTravelGiftSpeedCost(gift.usedSpeedTimes() + 1);
                 if ((!gift.hasScene() && !save.isFullTest()) || gift.usedSpeedTimes() >= gift.speedLimit()
-                        || (speedCost.count() > 0 && !consumeCosts(save, List.of(speedCost)))) {
+                        || (speedCost.count() > 0 && !consumeCosts(save, Compat.listOf(speedCost)))) {
                     sendPacket(out, 3938, ProtoWire.writer().writeSint(1, 1).toByteArray(), seqId);
                     break;
                 }
@@ -3313,12 +3319,12 @@ public final class LobbyTcpServer {
                 if (profit > 0L) {
                     save.addAssetDelta(5, profit); // AT_WORSHIP = 5 (供奉豆)
                 }
-                Map<Integer, Integer> soldProps = diffBackpackChanges(save, Map.of());
+                Map<Integer, Integer> soldProps = diffBackpackChanges(save, Compat.mapOf());
                 ProtoWire.Writer sellRsp = ProtoWire.writer().writeInt(1, 0).writeInt(2, profit);
                 sendPacket(out, 3222, sellRsp.toByteArray(), seqId);
                 if (profit > 0L) {
                     boolean eChg = updateEntrustProgress(save, 12, 5, (int) Math.min(Integer.MAX_VALUE, profit));
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg), 0);
                 }
             }
@@ -3370,7 +3376,7 @@ public final class LobbyTcpServer {
                     save.setCounterMap("credits_exchange_stage", String.valueOf(crcfg.assetType()), cid);
                 }
                 Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+                Set<Integer> fashBefore = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
                 ProtoWire.Writer rsp = ProtoWire.writer().writeInt(1, 0);
                 for (int r = 0; r < crcfg.count(); r++) {
                     for (GameTables.CostItem d : tables.rollDropPackage(crcfg.dropPkgId())) {
@@ -3382,7 +3388,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustCreditExchange(save, cid, ord);
                 Map<Integer, Integer> changedProps = diffBackpackChanges(save, bagBefore);
                 List<Integer> changedNekos = collectFashionRewardNekoIds(save, fashBefore);
-                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, List.of(),
+                sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, changedNekos, Compat.listOf(),
                         true, true, eChg), 0);
             }
             case 4279, 4283, 4287 -> sendPacket(out, cmdId + 1, ProtoWire.resultOkInt(), seqId); // PLAYER_PHOTO_INFO / PHOTO_REFINE / NEKO_PRODUCE_PHOTO
@@ -3415,7 +3421,7 @@ public final class LobbyTcpServer {
                 boolean eChg = updateEntrustProgress(save, 27, 0, 1); // EQT_SHARE_MOMENT
                 boolean dqChg = advanceDailyQuestByType(save, 3, 1);  // DQT_SHARE
                 if (eChg || dqChg) {
-                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+                    sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                             false, false, eChg, false, dqChg, false), 0);
                 }
             }
@@ -3452,18 +3458,18 @@ public final class LobbyTcpServer {
     private boolean isFashionOwned(LocalSave save, int nk, int fid) {
         if (fid <= 0) return false;
         if (save.isFullTest()) return true;
-        if (save.getIntList("unlocked_fashions", List.of()).contains(fid)) return true;
-        for (GameTables.NekoFormCfg fc : tables.nekoFormsByNeko.getOrDefault(nk, List.of())) {
+        if (save.getIntList("unlocked_fashions", Compat.listOf()).contains(fid)) return true;
+        for (GameTables.NekoFormCfg fc : tables.nekoFormsByNeko.getOrDefault(nk, Compat.listOf())) {
             if (fc.formId() == 1 && fc.exFormId() == 0 && fc.fashionPartIds().contains(fid)) return true;
         }
-        List<Integer> nf = tables.nekoFashions.getOrDefault(nk, List.of());
+        List<Integer> nf = tables.nekoFashions.getOrDefault(nk, Compat.listOf());
         return !nf.isEmpty() && nf.get(0) == fid;
     }
 
     private int countOwnedFashionStars(LocalSave save) {
-        LinkedHashSet<Integer> owned = new LinkedHashSet<>(save.getIntList("unlocked_fashions", List.of()));
+        LinkedHashSet<Integer> owned = new LinkedHashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
         for (int nid : save.getUnlockedNekoTypeIds()) {
-            List<Integer> nf = tables.nekoFashions.getOrDefault(nid, List.of());
+            List<Integer> nf = tables.nekoFashions.getOrDefault(nid, Compat.listOf());
             if (!nf.isEmpty()) owned.add(nf.get(0));
         }
         int total = 0;
@@ -3517,7 +3523,7 @@ public final class LobbyTcpServer {
             save.setCounterMap("backpack", String.valueOf(rp), cur + rc);
             if (pc != null) {
                 if (pc.propType() == 9) {
-                    boolean isNew = !save.getIntList("unlocked_fashions", List.of()).contains(rp);
+                    boolean isNew = !save.getIntList("unlocked_fashions", Compat.listOf()).contains(rp);
                     save.addUniqueInt("unlocked_fashions", rp);
                     if (isNew) syncFashionCollectionProgress(save, rp);
                 } else if (pc.propType() == 30) {
@@ -3692,7 +3698,7 @@ public final class LobbyTcpServer {
         String last = save.getString("last_daily_reset_date", "");
         if (today.equals(last)) return;
         save.put("last_daily_reset_date", today);
-        if (!last.isBlank()) {
+        if (!Compat.isBlank(last)) {
             int curDays = save.getInt("days", save.isFullTest() ? 7 : 1);
             save.put("days", (long) (curDays + 1));
             save.put("neko_touch_used", new LinkedHashMap<>());
@@ -3720,7 +3726,7 @@ public final class LobbyTcpServer {
                           int groupId, int stage, int distance, int coins, int favor,
                           List<Integer> photoIds, List<GameTables.CostItem> props) {
             this(rid, nekoUid, nekoTypeId, ts, tutorialId, groupId, stage, distance, coins, favor,
-                    photoIds, props, List.of(), 0, 0, 0);
+                    photoIds, props, Compat.listOf(), 0, 0, 0);
         }
     }
 
@@ -3770,7 +3776,7 @@ public final class LobbyTcpServer {
         if (save.isFullTest()) return false;
         int qid = save.getEntrustQuestId();
         int comebackQid = tables.commonInt("FAKE_TRAVEL_COME_BACK_ENTRUST_ID", 3);
-        List<Integer> finished = save.getIntList("entrust_finished_quests", List.of());
+        List<Integer> finished = save.getIntList("entrust_finished_quests", Compat.listOf());
         boolean changed = false;
         // Row 1 retroactive settlement if past Q3
         if (((qid == comebackQid && !hasUnfinishedEntrustType(save, 44)) || qid > comebackQid)
@@ -3851,7 +3857,7 @@ public final class LobbyTcpServer {
         int coins = tables.travelBaseRevenue.getOrDefault(star, 81);
         int gid = save.getInt("default_travel_group", tables.commonInt("TRAVEL_BASIC_ROUTE", 5));
         long ts = rid > 10_000_000_000L ? (rid / 10000L) : (now - 60L);
-        return new PendingTravelData(rid, nekoUid, nekoTypeId, Math.min(ts, now), 0, gid, 1, 50, coins, 1, List.of(), List.of());
+        return new PendingTravelData(rid, nekoUid, nekoTypeId, Math.min(ts, now), 0, gid, 1, 50, coins, 1, Compat.listOf(), Compat.listOf());
     }
 
     private PendingTravelData buildTutorialPendingData(int tutId, long rid, long ts) {
@@ -3860,13 +3866,13 @@ public final class LobbyTcpServer {
         int routeId = tut != null ? tut.routeId() : tables.commonInt("TRAVEL_BASIC_ROUTE", 5);
         int photoId = tut != null ? tut.photoId() : (tutId == 1 ? 8075 : 0);
         int favor = tut != null ? Math.max(1, tut.favor()) : 1;
-        List<GameTables.CostItem> props = tut != null ? tut.props() : List.of();
-        List<Integer> specIds = tut != null ? tut.specIds() : List.of();
+        List<GameTables.CostItem> props = tut != null ? tut.props() : Compat.listOf();
+        List<Integer> specIds = tut != null ? tut.specIds() : Compat.listOf();
         int catId = tut != null ? tut.catId() : 0;
         int suitPropId = tut != null ? tut.suitPropId() : 0;
         int cgId = tut != null ? tut.cgId() : 0;
         int coinReward = tables.travelBaseRevenue.getOrDefault(1, 81);
-        List<Integer> photos = photoId > 0 ? List.of(photoId) : List.of();
+        List<Integer> photos = photoId > 0 ? Compat.listOf(photoId) : Compat.listOf();
         int dist = photoId > 0 && tables.photoGroupsByPhotoId.containsKey(photoId)
                 ? tables.photoGroupsByPhotoId.get(photoId).distance() : 50;
         return new PendingTravelData(rid, (long) nekoId * 1000L + 1L, nekoId, ts, tutId, routeId, 1, dist,
@@ -3970,7 +3976,7 @@ public final class LobbyTcpServer {
         }
         if (rec.cgId() > 0) {
             save.addUniqueInt("unlocked_cgs", rec.cgId());
-            save.addKv(1, List.of(rec.cgId()));
+            save.addKv(1, Compat.listOf(rec.cgId()));
         }
         if (rec.favor() > 0 && isNekoOwned(save, rec.nekoTypeId())) {
             save.incrementCounterMap("neko_favor", String.valueOf(rec.nekoUid()), rec.favor(), 0);
@@ -4033,7 +4039,7 @@ public final class LobbyTcpServer {
         }
         syncCurrentEntrustProgress(save);
         if (claim.claimedCount() > 0 || !claim.changedProps().isEmpty() || !claim.updatedPhotoIds().isEmpty()) {
-            sendPacket(out, 1999, builders.buildPlayerDataSync(save, claim.changedProps(), List.of(),
+            sendPacket(out, 1999, builders.buildPlayerDataSync(save, claim.changedProps(), Compat.listOf(),
                     claim.updatedPhotoIds(), false, false, true, true, dqChg, false), 0);
         }
     }
@@ -4073,7 +4079,7 @@ public final class LobbyTcpServer {
                             propSb.append(p.param()).append(":").append(p.count());
                         }
                     } else {
-                        List<GameTables.TravelRouteNodeCfg> nodes = tables.travelRouteNodesByGroup.getOrDefault(gid, List.of());
+                        List<GameTables.TravelRouteNodeCfg> nodes = tables.travelRouteNodesByGroup.getOrDefault(gid, Compat.listOf());
                         for (GameTables.TravelRouteNodeCfg n : nodes) {
                             if (n.stage() <= stage && n.lowSpec() > 0) {
                                 propSb.append(n.lowSpec()).append(":1");
@@ -4093,7 +4099,7 @@ public final class LobbyTcpServer {
     private int pickTravelPhoto(LocalSave save, int gid, int maxStage) {
         List<GameTables.PhotoGroupCfg> pool = new ArrayList<>();
         int totalWeight = 0;
-        for (GameTables.PhotoGroupCfg pg : tables.photoGroupsByGroup.getOrDefault(gid, List.of())) {
+        for (GameTables.PhotoGroupCfg pg : tables.photoGroupsByGroup.getOrDefault(gid, Compat.listOf())) {
             if (pg.stage() > maxStage) continue;
             boolean unowned = save.getCounterMap("travel_photos", String.valueOf(pg.photoId()), 0) == 0;
             int w = Math.max(1, unowned && pg.firstWeight() > 0 ? pg.firstWeight() * 3 : Math.max(1, pg.weight()));
@@ -4344,7 +4350,7 @@ public final class LobbyTcpServer {
 
     private static Map<Integer, Integer> rejectCatteryFeed(int slot, String reason) {
         System.err.printf("[CATTERY] Cannot feed slot %d: %s%n", slot, reason);
-        return Map.of();
+        return Compat.mapOf();
     }
 
     private GameTables.CatBasicCfg matchCatBasicByFoods(Map<Integer, Long> fedCounts) {
@@ -4718,7 +4724,7 @@ public final class LobbyTcpServer {
                                                 long totalScore, long sumAct, long sumNeko,
                                                 long sumFashion, long sumEval) {
         List<Integer> passed = new ArrayList<>();
-        if (pcfg == null) return List.of(1);
+        if (pcfg == null) return Compat.listOf(1);
         for (int i = 0; i < pcfg.conditions().size(); i++) {
             GameTables.PveConditionCfg c = pcfg.conditions().get(i);
             if (c.type() <= 0) continue;
@@ -4762,11 +4768,11 @@ public final class LobbyTcpServer {
     private boolean checkPveRouteCond(LocalSave save, List<Integer> nekos, int targetNeko, int minRoutes) {
         if (targetNeko == 0) {
             for (int nid : nekos) {
-                if (save.getIntList("neko_routes_" + nid, List.of()).size() < minRoutes) return false;
+                if (save.getIntList("neko_routes_" + nid, Compat.listOf()).size() < minRoutes) return false;
             }
             return !nekos.isEmpty();
         }
-        return nekos.contains(targetNeko) && save.getIntList("neko_routes_" + targetNeko, List.of()).size() >= minRoutes;
+        return nekos.contains(targetNeko) && save.getIntList("neko_routes_" + targetNeko, Compat.listOf()).size() >= minRoutes;
     }
 
     private boolean checkPveTagCond(LocalSave save, List<Integer> nekos, Map<Integer, List<Integer>> reqFashions,
@@ -4776,7 +4782,7 @@ public final class LobbyTcpServer {
             List<Integer> fids = (reqFashions != null && reqFashions.containsKey(nid))
                     ? reqFashions.get(nid) : save.getWearingFashions(nid, 2);
             for (int fid : fids) {
-                sum += tables.fashionTagScores.getOrDefault(fid, Map.of()).getOrDefault(tagId, 0);
+                sum += tables.fashionTagScores.getOrDefault(fid, Compat.mapOf()).getOrDefault(tagId, 0);
             }
         }
         return sum >= minVal;
@@ -4809,7 +4815,7 @@ public final class LobbyTcpServer {
             return;
         }
         if (dcfg.costType() > 0 && dcfg.costValue() > 0) {
-            if (!consumeCosts(save, List.of(new GameTables.CostItem(dcfg.costType(), dcfg.costType(), dcfg.costValue() * propCount)))) {
+            if (!consumeCosts(save, Compat.listOf(new GameTables.CostItem(dcfg.costType(), dcfg.costType(), dcfg.costValue() * propCount)))) {
                 sendPacket(out, 3362, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
                 return;
             }
@@ -4835,7 +4841,7 @@ public final class LobbyTcpServer {
                 .writeInt(2, passed ? 1 : 0);
         for (int c : passedConds) rsp.writeInt(3, c);
         if (passed && levelId > 0) {
-            List<Integer> passedBefore = save.getIntList("pve_passed_ids", List.of());
+            List<Integer> passedBefore = save.getIntList("pve_passed_ids", Compat.listOf());
             boolean newlyPassed = !passedBefore.contains(levelId);
             if (newlyPassed && pcfg != null) {
                 grantPveRewards(save, rsp, 4, pcfg, true);
@@ -4908,12 +4914,12 @@ public final class LobbyTcpServer {
     }
 
     private List<Integer> selectSpecialShopItems(int specialShopType) {
-        List<GameTables.PreferentShopRule> rules = tables.preferentShopsByType.getOrDefault(specialShopType, List.of());
+        List<GameTables.PreferentShopRule> rules = tables.preferentShopsByType.getOrDefault(specialShopType, Compat.listOf());
         List<Integer> out = new ArrayList<>();
         Set<Integer> seen = new LinkedHashSet<>();
         for (GameTables.PreferentShopRule rule : rules) {
             if (rule.refreshNum() <= 0) continue;
-            List<Integer> list = tables.shopItemsByType.getOrDefault(rule.shopId(), List.of());
+            List<Integer> list = tables.shopItemsByType.getOrDefault(rule.shopId(), Compat.listOf());
             int take = Math.min(rule.refreshNum(), list.size());
             for (int i = 0; i < take && out.size() < 30; i++) {
                 if (seen.add(list.get(i))) out.add(list.get(i));
@@ -4922,7 +4928,7 @@ public final class LobbyTcpServer {
         }
         if (out.isEmpty()) {
             for (GameTables.PreferentShopRule rule : rules) {
-                for (int iid : tables.shopItemsByType.getOrDefault(rule.shopId(), List.of())) {
+                for (int iid : tables.shopItemsByType.getOrDefault(rule.shopId(), Compat.listOf())) {
                     if (seen.add(iid)) out.add(iid);
                     if (out.size() >= 30) break;
                 }
@@ -4955,7 +4961,7 @@ public final class LobbyTcpServer {
                 .writeInt(1, h.id())
                 .writeInt(3, 0)
                 .writeInt(4, 1);
-        for (int favProp : tables.giftFavorValues.keySet().stream().limit(3).toList()) {
+        for (int favProp : tables.giftFavorValues.keySet().stream().limit(3).collect(java.util.stream.Collectors.toList())) {
             rsp.writeInt(2, favProp);
         }
         save.put("hearsay_seed", (long) (idx + 1));
@@ -5013,7 +5019,7 @@ public final class LobbyTcpServer {
     private void handleRefreshArena(OutputStream out, LocalSave save, int seqId) throws IOException {
         int cnt = save.getCounterMap("arena_refresh_daily", "count", 0);
         GameTables.CostItem cost = tables.arenaRefreshCosts.get(cnt + 1);
-        if (cost != null && cost.count() > 0 && !consumeCosts(save, List.of(cost))) {
+        if (cost != null && cost.count() > 0 && !consumeCosts(save, Compat.listOf(cost))) {
             sendPacket(out, 3152, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
             return;
         }
@@ -5044,7 +5050,7 @@ public final class LobbyTcpServer {
             return;
         }
         int price = cfg != null ? tables.arenaPrices.getOrDefault(cfg.priceId(), 0) : 0;
-        if (price > 0 && save.getInt("rented_arena_id", 0) != arenaId && !consumeCosts(save, List.of(new GameTables.CostItem(1, 1, price)))) {
+        if (price > 0 && save.getInt("rented_arena_id", 0) != arenaId && !consumeCosts(save, Compat.listOf(new GameTables.CostItem(1, 1, price)))) {
             sendPacket(out, 3704, ProtoWire.writer().writeInt(1, 1).writeInt(2, arenaId).toByteArray(), seqId);
             return;
         }
@@ -5174,7 +5180,7 @@ public final class LobbyTcpServer {
     private void handleVideoUploadAddCount(OutputStream out, LocalSave save, long now, int seqId) throws IOException {
         int itemAddUsed = save.getCounterMap("video_item_add_daily", "count", 0);
         Integer itemId = tables.videoCountRefreshItems.get(itemAddUsed + 1);
-        if (itemId != null && itemId > 0 && !consumeCosts(save, List.of(new GameTables.CostItem(3, itemId, 1)))) {
+        if (itemId != null && itemId > 0 && !consumeCosts(save, Compat.listOf(new GameTables.CostItem(3, itemId, 1)))) {
             sendPacket(out, 3176, ProtoWire.writer().writeInt(1, 1).toByteArray(), seqId);
             return;
         }
@@ -5370,7 +5376,7 @@ public final class LobbyTcpServer {
         for (int fid : tables.allFetterIds) {
             int fNeko = tables.fetterNekoMap.getOrDefault(fid, 0);
             if (fNeko != nekoId) continue;
-            if (!save.isFullTest() && !save.getIntList("unlocked_fetters", List.of()).contains(fid)) continue;
+            if (!save.isFullTest() && !save.getIntList("unlocked_fetters", Compat.listOf()).contains(fid)) continue;
             int star = save.getCounterMap("fetter_star", String.valueOf(fid), save.isFullTest() ? 5 : 1);
             int lv = save.getCounterMap("fetter_level", String.valueOf(fid), save.isFullTest() ? 10 : 1);
             rsp.writeMsg(2, ProtoWire.writer()
@@ -5413,7 +5419,7 @@ public final class LobbyTcpServer {
                 .writeInt(3, save.getInt("icon_id", 1))
                 .writeInt(4, save.getInt("level", 1));
         ProtoWire.Writer entry = ProtoWire.writer().writeMsg(1, brief).writeInt(2, score);
-        for (int nid : save.getIntList("arena_neko_ids", List.of(save.getLeadNekoTypeId()))) entry.writeInt(3, nid);
+        for (int nid : save.getIntList("arena_neko_ids", Compat.listOf(save.getLeadNekoTypeId()))) entry.writeInt(3, nid);
         sendPacket(out, 3404, ProtoWire.writer()
                 .writeSint(1, 0).writeSint(2, rtype).writeSint(3, sub).writeInt(4, 0).writeInt(5, 1)
                 .writeMsg(6, entry).writeInt(7, 1).writeMsg(8, entry).toByteArray(), seqId);
@@ -5482,7 +5488,7 @@ public final class LobbyTcpServer {
                 return;
             }
         }
-        if (item.price() > 0 && !consumeCosts(save, List.of(new GameTables.CostItem(item.currencyType(), item.currencyType(), item.price())))) {
+        if (item.price() > 0 && !consumeCosts(save, Compat.listOf(new GameTables.CostItem(item.currencyType(), item.currencyType(), item.price())))) {
             sendPacket(out, 61008, ProtoWire.writer().writeSint(1, 1).writeString(2, channel).toByteArray(), seqId);
             return;
         }
@@ -5500,7 +5506,7 @@ public final class LobbyTcpServer {
 
     private List<Integer> collectFashionRewardNekoIds(LocalSave save, Set<Integer> fashionsBefore) {
         LinkedHashSet<Integer> changed = new LinkedHashSet<>();
-        for (int fid : save.getIntList("unlocked_fashions", List.of())) {
+        for (int fid : save.getIntList("unlocked_fashions", Compat.listOf())) {
             if (!fashionsBefore.contains(fid)) {
                 GameTables.FashionCfg fc = tables.fashionConfigs.get(fid);
                 if (fc != null && fc.nekoId() > 0 && isNekoOwned(save, fc.nekoId())) {
@@ -5508,7 +5514,7 @@ public final class LobbyTcpServer {
                 }
             }
         }
-        return List.copyOf(changed);
+        return Compat.copyList(changed);
     }
 
     private Map<Integer, Integer> diffBackpackChanges(LocalSave save, Map<String, Long> before) {
@@ -5567,13 +5573,13 @@ public final class LobbyTcpServer {
             changedProps.put(buy[0], nv);
         }
         sendPacket(out, 4248, ProtoWire.writer().writeInt(1, 0).toByteArray(), seqId);
-        sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+        sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                 false, false, false), 0);
     }
 
     private boolean handlePlotStartPrayCost(OutputStream out, LocalSave save, int pid) throws IOException {
         if (pid <= 0) return true;
-        if (save.isFullTest() || save.getIntList("completed_plots", List.of()).contains(pid)
+        if (save.isFullTest() || save.getIntList("completed_plots", Compat.listOf()).contains(pid)
                 || save.getCounterMap("plot_paid", String.valueOf(pid), 0) > 0) {
             return true;
         }
@@ -5583,7 +5589,7 @@ public final class LobbyTcpServer {
             if (cur < cost) return false;
             save.addPrayPower(-cost);
             save.setCounterMap("plot_paid", String.valueOf(pid), 1);
-            sendPacket(out, 1999, builders.buildPlayerDataSync(save, Map.of(), List.of(), List.of(),
+            sendPacket(out, 1999, builders.buildPlayerDataSync(save, Compat.mapOf(), Compat.listOf(), Compat.listOf(),
                     true, false, false), 0);
         }
         return true;
@@ -5591,15 +5597,15 @@ public final class LobbyTcpServer {
 
     private Map<Integer, Integer> finishPlotAndSync(OutputStream out, LocalSave save, int pid,
                                                       ProtoWire.Writer rsp, int rwFieldNum) {
-        if (pid <= 0) return Map.of();
+        if (pid <= 0) return Compat.mapOf();
         save.addUniqueInt("completed_plots", pid);
         int finRewardId = tables.plotFinishRewards.getOrDefault(pid, 0);
         if (finRewardId <= 0 || save.getCounterMap("one_shot_claimed", "plot_fin_" + pid, 0) > 0) {
-            return Map.of();
+            return Compat.mapOf();
         }
         save.setCounterMap("one_shot_claimed", "plot_fin_" + pid, 1);
         Map<String, Long> bagBefore = save.getCounterMapSnapshot("backpack");
-        for (GameTables.CostItem rw : tables.generalRewards.getOrDefault(finRewardId, List.of())) {
+        for (GameTables.CostItem rw : tables.generalRewards.getOrDefault(finRewardId, Compat.listOf())) {
             grantReward(save, rsp, rwFieldNum, rw.type(), rw.param(), rw.count());
         }
         return diffBackpackChanges(save, bagBefore);
@@ -5608,7 +5614,7 @@ public final class LobbyTcpServer {
     private void pushPlotSyncIfNeeded(OutputStream out, LocalSave save, int pid, Map<Integer, Integer> changedProps) throws IOException {
         boolean eChg = updateEntrustPlotWatched(save, pid);
         if (eChg || !changedProps.isEmpty()) {
-            sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, List.of(), List.of(),
+            sendPacket(out, 1999, builders.buildPlayerDataSync(save, changedProps, Compat.listOf(), Compat.listOf(),
                     true, true, eChg), 0);
         }
     }
@@ -5925,7 +5931,7 @@ public final class LobbyTcpServer {
 
     private boolean syncFashionCollectionProgress(LocalSave save, int fid) {
         boolean changed = false;
-        List<Integer> sids = tables.fashionToSuitIds.getOrDefault(fid, List.of());
+        List<Integer> sids = tables.fashionToSuitIds.getOrDefault(fid, Compat.listOf());
         for (int sid : sids) {
             if (isSuitCollected(save, sid)) {
                 changed |= setEntrustProgress(save, 35, sid, 1);
@@ -5988,8 +5994,8 @@ public final class LobbyTcpServer {
         GameTables.EntrustQuestCfg cfg = tables.entrustQuests.get(qid);
         if (qid <= 0 || cfg == null) return false;
         boolean changed = false;
-        List<Integer> completedPlots = save.getIntList("completed_plots", List.of());
-        List<Integer> unlockedCgs = save.getIntList("unlocked_cgs", List.of());
+        List<Integer> completedPlots = save.getIntList("completed_plots", Compat.listOf());
+        List<Integer> unlockedCgs = save.getIntList("unlocked_cgs", Compat.listOf());
         List<Integer> ownedNekos = save.getUnlockedNekoTypeIds();
         for (int subId : cfg.subTaskIds()) {
             GameTables.SubEntrustQuestCfg sc = tables.subEntrustQuests.get(subId);
@@ -6027,7 +6033,7 @@ public final class LobbyTcpServer {
                     if (completedPlots.contains(p1)) computed = 1;
                 }
                 case 25 -> { // EQT_NEKO_SUIT_UP
-                    List<Integer> cands = p1 > 0 ? List.of(p1) : ownedNekos;
+                    List<Integer> cands = p1 > 0 ? Compat.listOf(p1) : ownedNekos;
                     for (int nk : cands) {
                         if (p2 <= 0 || save.getWearingFashions(nk, 1).contains(p2)) {
                             computed = 1;
@@ -6037,7 +6043,7 @@ public final class LobbyTcpServer {
                 }
                 case 26 -> { // EQT_PLAYER_NAMED
                     String curName = save.getString("player_name", "");
-                    if (save.getInt("player_named", 0) > 0 || (!curName.isBlank() && !"LocalPlayer".equals(curName))) {
+                    if (save.getInt("player_named", 0) > 0 || (!Compat.isBlank(curName) && !"LocalPlayer".equals(curName))) {
                         computed = 1;
                     }
                 }
@@ -6061,7 +6067,7 @@ public final class LobbyTcpServer {
                     computed = countCollectedSuits(save, p1);
                 }
                 case 48 -> { // EQT_FASHION_STAR
-                    if (p1 > 0 && save.getIntList("unlocked_fashions", List.of()).contains(p1)) {
+                    if (p1 > 0 && save.getIntList("unlocked_fashions", Compat.listOf()).contains(p1)) {
                         computed = save.getCounterMap("fashion_level", String.valueOf(p1), 1);
                     }
                 }
@@ -6071,7 +6077,7 @@ public final class LobbyTcpServer {
                     }
                 }
                 case 51 -> { // EQT_NEKO_DIRECTION
-                    List<Integer> cands = p1 > 0 ? List.of(p1) : ownedNekos;
+                    List<Integer> cands = p1 > 0 ? Compat.listOf(p1) : ownedNekos;
                     for (int nk : cands) {
                         if (computeWornDirections(save.getWearingFashions(nk, 1)).contains(p2)) {
                             computed = 1;
@@ -6080,7 +6086,7 @@ public final class LobbyTcpServer {
                     }
                 }
                 case 52 -> { // EQT_TRAVEL_DISTANCE
-                    List<Integer> cands = p1 > 0 ? List.of(p1) : ownedNekos;
+                    List<Integer> cands = p1 > 0 ? Compat.listOf(p1) : ownedNekos;
                     int best = 0;
                     for (int nk : cands) {
                         best = Math.max(best, computeWornTravelDistance(save, save.getWearingFashions(nk, 1)));

@@ -54,6 +54,18 @@
 - 详细用法见 `client-patch/README.md`（含真机 USB 模式 `--host 127.0.0.1` + `adb reverse`，以及局域网 IP 方式）。
 - 服务端返回给客户端的 `LobbyAddr`、登录地址、公告地址等会跟随请求的 `Host` 头（模拟器 `10.0.2.2`、USB 真机 `127.0.0.1`、局域网 IP 均可自动适配），无需修改 `--advertise-host`。
 
+## 内嵌服务端 APK（单 APK 一体化）
+
+`tools/build_embedded_apk.py` 可把服务端直接编译进游戏 APK（`classes3.dex`），由 `android-embed/` 中的 `ServerBootstrapProvider`（`ContentProvider`）在应用启动时自动解包数据、部署 `local_override.lua` 并在同进程内监听 `127.0.0.1:17810 / 17610 / 18080`，客户端无需电脑、无需 adb reverse：
+
+```powershell
+python tools\build_embedded_apk.py --compile
+```
+
+- 服务端 HTTP 层使用内置 `MiniHttpServer`（不依赖 `com.sun.net.httpserver`），`Compat` 抹平 Android API 26 与桌面 JDK 的类库差异；`Executors.newCachedThreadPool()` 取代虚拟线程。
+- 模块：`MiniHttpServer.java`、`EmbeddedServer.java`、`Compat.java`、`android-embed/src/main/java/com/nekoalbum/local/ServerBootstrapProvider.java`。
+- 产物：`build/mlxc_embedded.apk`（客户端与内置服务端一体，`127.0.0.1` 回环连接）。
+
 ## 模块结构
 
 - `Main.java`：命令行参数解析（含 `--account` / `--template`）、配置加载与 HTTP/TCP 三服务生命周期管理

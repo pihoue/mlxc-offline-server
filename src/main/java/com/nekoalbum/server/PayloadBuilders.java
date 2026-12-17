@@ -70,7 +70,7 @@ public final class PayloadBuilders {
     private byte[] buildSingleNekoActionsInternal(LocalSave save, int nekoId, GameTables.PveLevelCfg pcfg,
                                                   List<Integer> overrideFashions, long[] outSummary) {
         ProtoWire.Writer acts = ProtoWire.writer();
-        List<Integer> chosen = save != null ? save.getIntList("action_group_1", List.of()) : List.of();
+        List<Integer> chosen = save != null ? save.getIntList("action_group_1", Compat.listOf()) : Compat.listOf();
         if (chosen.isEmpty()) {
             chosen = save != null ? save.getUnlockedDanceActions(nekoId) : tables.getDefaultBornActions(nekoId);
         }
@@ -110,7 +110,7 @@ public final class PayloadBuilders {
             if (fc == null) continue;
             int flv = save != null ? save.getCounterMap("fashion_level", String.valueOf(fid), save.isFullTest() ? 5 : 1) : 1;
             int rare = tables.fashionRareLevels.getOrDefault(fid, 1);
-            Map<Integer, Integer> ftags = tables.fashionTagScores.getOrDefault(fid, Map.of());
+            Map<Integer, Integer> ftags = tables.fashionTagScores.getOrDefault(fid, Compat.mapOf());
             int pieceBase = 5 + Math.max(1, rare);
             for (Map.Entry<Integer, Integer> te : ftags.entrySet()) {
                 int tid = te.getKey();
@@ -255,8 +255,8 @@ public final class PayloadBuilders {
 
     public byte[] buildFashionListRsp(LocalSave save, int nkId, int sceneId, boolean onlyWearing) {
         Set<Integer> wearing = new HashSet<>(save.getWearingFashions(nkId, sceneId));
-        List<Integer> allFids = tables.nekoFashions.getOrDefault(nkId, List.of());
-        Set<Integer> unlocked = save.isFullTest() ? null : new HashSet<>(save.getIntList("unlocked_fashions", List.of()));
+        List<Integer> allFids = tables.nekoFashions.getOrDefault(nkId, Compat.listOf());
+        Set<Integer> unlocked = save.isFullTest() ? null : new HashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
         int defaultLv = save.isFullTest() ? 5 : 1;
         ProtoWire.Writer w = ProtoWire.writer().writeSint(1, 0);
         for (int i = 0; i < allFids.size(); i++) {
@@ -302,14 +302,14 @@ public final class PayloadBuilders {
         for (int fid : save.getWearingFashions(typeId, 2)) {
             w.writeInt(9, fid);         // arenaFashion
         }
-        List<Integer> allFashions = tables.nekoFashions.getOrDefault(typeId, List.of());
+        List<Integer> allFashions = tables.nekoFashions.getOrDefault(typeId, Compat.listOf());
         if (save.isFullTest()) {
             for (int fid : allFashions) {
                 int flv = save.getCounterMap("fashion_level", String.valueOf(fid), 5);
                 w.writeMsg(10, ProtoWire.writer().writeInt(1, fid).writeInt(2, flv)); // own_fashion
             }
         } else {
-            Set<Integer> unlockedFashions = new HashSet<>(save.getIntList("unlocked_fashions", List.of()));
+            Set<Integer> unlockedFashions = new HashSet<>(save.getIntList("unlocked_fashions", Compat.listOf()));
             Set<Integer> defaultWear = new HashSet<>(tables.defaultWearFashionIds(typeId));
             for (int i = 0; i < allFashions.size(); i++) {
                 int fid = allFashions.get(i);
@@ -359,7 +359,7 @@ public final class PayloadBuilders {
         } else {
             actionIds.addAll(tables.getDefaultBornActions(typeId));
         }
-        actionIds.addAll(save.getIntList("neko_actions_" + typeId, List.of()));
+        actionIds.addAll(save.getIntList("neko_actions_" + typeId, Compat.listOf()));
         int defActExp = save.isFullTest() ? 100 : 0;
         for (int actId : actionIds) {
             int exp = save.getCounterMap("neko_action_exp", typeId + "_" + actId, defActExp);
@@ -369,8 +369,8 @@ public final class PayloadBuilders {
                     .writeInt(2, exp)
                     .writeInt(3, actExp)); // dance_action_container
         }
-        List<GameTables.NekoFormCfg> formCfgs = tables.nekoFormsByNeko.getOrDefault(typeId, List.of());
-        Set<Integer> unlockedForms = new HashSet<>(save.getIntList("unlocked_forms_" + typeId, List.of()));
+        List<GameTables.NekoFormCfg> formCfgs = tables.nekoFormsByNeko.getOrDefault(typeId, Compat.listOf());
+        Set<Integer> unlockedForms = new HashSet<>(save.getIntList("unlocked_forms_" + typeId, Compat.listOf()));
         for (GameTables.NekoFormCfg fc : formCfgs) {
             if (fc.fashionId() <= 0) continue;
             if (save.isFullTest() || (fc.formId() == 1 && fc.exFormId() == 0) || unlockedForms.contains(fc.fashionId())) {
@@ -415,7 +415,7 @@ public final class PayloadBuilders {
         Map<String, Long> fStars = save.getCounterMapSnapshot("fetter_star");
         Map<String, Long> fLevels = save.getCounterMapSnapshot("fetter_level");
         LinkedHashSet<Integer> syncedFetters = new LinkedHashSet<>(fetterToNeko.keySet());
-        for (int fid : save.getIntList("unlocked_fetters", save.isFullTest() ? tables.allFetterIds : List.of())) {
+        for (int fid : save.getIntList("unlocked_fetters", save.isFullTest() ? tables.allFetterIds : Compat.listOf())) {
             syncedFetters.add(fid);
         }
         for (String k : fStars.keySet()) {
@@ -474,7 +474,7 @@ public final class PayloadBuilders {
         }
         int curGrp = cfg.groupId();
         int isRewarded = save.getInt("entrust_quest_rewarded", 0) == qid ? 1 : 0;
-        List<Integer> finishedAll = save.getIntList("entrust_finished_quests", List.of());
+        List<Integer> finishedAll = save.getIntList("entrust_finished_quests", Compat.listOf());
         boolean groupFinished = save.getInt("entrust_group_pending_claim", 0) == curGrp;
         if (!groupFinished) {
             groupFinished = true;
@@ -508,11 +508,11 @@ public final class PayloadBuilders {
      * Builds cmd=1999 (NK_PLAYER_DATA_SYNC) with assets, entrust progress, and any changed props.
      */
     public byte[] buildPlayerDataSyncEntrust(LocalSave save) {
-        return buildPlayerDataSyncEntrust(save, Map.of());
+        return buildPlayerDataSyncEntrust(save, Compat.mapOf());
     }
 
     byte[] buildPlayerDataSyncEntrust(LocalSave save, Map<Integer, Integer> changedProps) {
-        return buildPlayerDataSyncTravelUpdate(save, changedProps, List.of());
+        return buildPlayerDataSyncTravelUpdate(save, changedProps, Compat.listOf());
     }
 
     public void writeCreditsExchangeData(LocalSave save, ProtoWire.Writer target, int fieldNum) {
@@ -534,7 +534,7 @@ public final class PayloadBuilders {
     }
 
     public byte[] buildPlayerDataSyncTravelUpdate(LocalSave save, Map<Integer, Integer> changedProps, List<Integer> updatedPhotoIds) {
-        return buildPlayerDataSync(save, changedProps, List.of(), updatedPhotoIds, false, false, true);
+        return buildPlayerDataSync(save, changedProps, Compat.listOf(), updatedPhotoIds, false, false, true);
     }
 
     public static ProtoWire.Writer buildCatRepoProto(LocalSave save) {
@@ -888,10 +888,10 @@ public final class PayloadBuilders {
                 .writeInt(3, save.getInt("pray_power_chip", save.isFullTest() ? 99 : 0));
 
         ProtoWire.Writer tutorialData = ProtoWire.writer().writeInt(1, tutorialSkip);
-        for (int tid : save.getIntList("tutorial_ids", List.of())) {
+        for (int tid : save.getIntList("tutorial_ids", Compat.listOf())) {
             tutorialData.writeInt(2, tid);
         }
-        List<Integer> completedPlots = save.getIntList("completed_plots", List.of());
+        List<Integer> completedPlots = save.getIntList("completed_plots", Compat.listOf());
         int lastCompId = completedPlots.isEmpty() ? 0 : completedPlots.get(completedPlots.size() - 1);
         ProtoWire.Writer plotComp = ProtoWire.writer().writeInt(2, lastCompId);
         for (int pid : completedPlots) {
@@ -908,13 +908,13 @@ public final class PayloadBuilders {
         ProtoWire.Writer dailyQuestsData = ProtoWire.writer();
         writeDailyQuestMsgs(save, dailyQuestsData, 1);
 
-        List<Integer> signedDays = save.getIntList("sign_in_days", List.of());
+        List<Integer> signedDays = save.getIntList("sign_in_days", Compat.listOf());
         ProtoWire.Writer signInData = ProtoWire.writer().writeBool(1, signedDays.size() >= 7);
         for (int d = 1; d <= 7; d++) {
             signInData.writeMsg(2, ProtoWire.writer().writeInt(1, d).writeBool(2, signedDays.contains(d)));
         }
 
-        List<Integer> cumSignedDays = save.getIntList("cumulative_sign_in_days", List.of());
+        List<Integer> cumSignedDays = save.getIntList("cumulative_sign_in_days", Compat.listOf());
         ProtoWire.Writer cumulativeSignIn = ProtoWire.writer()
                 .writeBool(1, cumSignedDays.size() >= 7)
                 .writeInt(2, Math.max(days, 1));
@@ -958,7 +958,7 @@ public final class PayloadBuilders {
                 .writeInt(32, plotRoute)
                 .writeMsg(36, cumulativeSignIn);
 
-        List<Integer> unlockedBuilds = save.getIntList("unlocked_builds", List.of());
+        List<Integer> unlockedBuilds = save.getIntList("unlocked_builds", Compat.listOf());
         Map<String, Long> buildSciences = save.getCounterMapSnapshot("build_sciences");
         LinkedHashSet<Integer> buildIds = new LinkedHashSet<>(unlockedBuilds);
         if (buildIds.isEmpty() && !buildSciences.isEmpty()) {
@@ -1003,7 +1003,7 @@ public final class PayloadBuilders {
         }
         player.writeMsg(41, gardenData);
 
-        for (int optId : save.getIntList("shop_event_triggered", List.of())) {
+        for (int optId : save.getIntList("shop_event_triggered", Compat.listOf())) {
             player.writeInt(50, optId);
         }
         Map<String, Long> seSnap = save.getCounterMapSnapshot("special_event_counts");
@@ -1056,7 +1056,7 @@ public final class PayloadBuilders {
 
         // Sync saved dance action groups (field 18) & visit info (field 63) & work abilities (field 37)
         for (int grpId = 1; grpId <= 3; grpId++) {
-            List<Integer> acts = save.getIntList("action_group_" + grpId, List.of());
+            List<Integer> acts = save.getIntList("action_group_" + grpId, Compat.listOf());
             if (!acts.isEmpty()) {
                 ProtoWire.Writer gw = ProtoWire.writer().writeInt(1, grpId);
                 for (int aid : acts) gw.writeInt(2, aid);
@@ -1197,7 +1197,7 @@ public final class PayloadBuilders {
     public List<GameTables.PhotoGroupCfg> collectOwnedPhotosInGroup(LocalSave save, int gid) {
         List<GameTables.PhotoGroupCfg> res = new ArrayList<>();
         Map<String, Long> photos = save.getCounterMapSnapshot("travel_photos");
-        for (GameTables.PhotoGroupCfg pg : tables.photoGroupsByGroup.getOrDefault(gid, List.of())) {
+        for (GameTables.PhotoGroupCfg pg : tables.photoGroupsByGroup.getOrDefault(gid, Compat.listOf())) {
             if (photos.getOrDefault(String.valueOf(pg.photoId()), 0L) > 0L) {
                 res.add(pg);
             }
@@ -1269,7 +1269,7 @@ public final class PayloadBuilders {
             }
             for (GameTables.PhotoGroupCfg pg : owned) {
                 ProtoWire.Writer si = ProtoWire.writer().writeInt(1, pg.photoId());
-                List<Integer> nekos = save.getIntList("route_scene_nekos_" + gid + "_" + pg.photoId(), List.of());
+                List<Integer> nekos = save.getIntList("route_scene_nekos_" + gid + "_" + pg.photoId(), Compat.listOf());
                 if (nekos.isEmpty()) {
                     si.writeInt(2, tables.commonInt("FAKE_TRAVEL_NEKO_ID", 1010));
                 } else {
@@ -1302,7 +1302,7 @@ public final class PayloadBuilders {
                         .writeInt(2, e.getValue().intValue()));
             } catch (NumberFormatException ignored) {}
         }
-        for (int rid : save.getIntList("alchemy_unlocked_recipes", List.of())) {
+        for (int rid : save.getIntList("alchemy_unlocked_recipes", Compat.listOf())) {
             alc.writeInt(2, rid);
         }
         return alc;

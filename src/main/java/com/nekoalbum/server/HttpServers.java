@@ -1,43 +1,47 @@
 package com.nekoalbum.server;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.net.InetSocketAddress;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.concurrent.Executors;
 
 /**
  * Embedded HTTP servers for Login/RemoteConfig/SDKConfig/Admin (:17810) and Notice (:17610).
+ * Uses {@link MiniHttpServer} so the same code runs on desktop JVM and inside Android.
  */
 public final class HttpServers {
     private HttpServers() {}
 
-    public static HttpServer startLoginServer(String bindHost, int loginPort, String advertiseHost,
-                                              int noticePort, int lobbyPort, AccountManager accounts) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(bindHost, loginPort), 64);
-        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        server.createContext("/", ex -> handleLogin(ex, advertiseHost, loginPort, noticePort, lobbyPort, accounts));
+    public static MiniHttpServer startLoginServer(String bindHost, int loginPort, String advertiseHost,
+                                                  int noticePort, int lobbyPort, AccountManager accounts) throws IOException {
+        MiniHttpServer server = new MiniHttpServer(bindHost, loginPort);
+        server.setHandler(ex -> handleLogin(ex, advertiseHost, loginPort, noticePort, lobbyPort, accounts));
         server.start();
         return server;
     }
 
-    public static HttpServer startNoticeServer(String bindHost, int noticePort) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(bindHost, noticePort), 64);
-        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        server.createContext("/", HttpServers::handleNotice);
+    public static MiniHttpServer startNoticeServer(String bindHost, int noticePort) throws IOException {
+        MiniHttpServer server = new MiniHttpServer(bindHost, noticePort);
+        server.setHandler(HttpServers::handleNotice);
         server.start();
         return server;
     }
 
-    private static void handleLogin(HttpExchange ex, String advertiseHost, int loginPort,
+    private static byte[] readRequestBody(MiniHttpServer.Exchange ex) throws IOException {
+        InputStream in = ex.getRequestBody();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(256);
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        return bos.toByteArray();
+    }
+
+    private static void handleLogin(MiniHttpServer.Exchange ex, String advertiseHost, int loginPort,
                                     int noticePort, int lobbyPort, AccountManager accounts) throws IOException {
-        byte[] reqBody = ex.getRequestBody().readAllBytes();
+        byte[] reqBody = readRequestBody(ex);
         String path = ex.getRequestURI().toString();
         String rawPath = ex.getRequestURI().getPath();
         String pathL = path.toLowerCase();
@@ -109,9 +113,9 @@ public final class HttpServers {
         sendLoginResponse(ex, accounts.getActiveSave(), clientHost, lobbyPort, accounts);
     }
 
-    private static String requestHost(HttpExchange ex, String fallback) {
+    private static String requestHost(MiniHttpServer.Exchange ex, String fallback) {
         String h = ex.getRequestHeaders().getFirst("Host");
-        if (h == null || h.isBlank()) return fallback;
+        if (h == null || Compat.isBlank(h)) return fallback;
         h = h.trim();
         if (h.startsWith("[")) {
             int end = h.indexOf(']');
@@ -119,10 +123,10 @@ public final class HttpServers {
         }
         int colon = h.indexOf(':');
         if (colon > 0) h = h.substring(0, colon);
-        return h.isBlank() ? fallback : h;
+        return Compat.isBlank(h) ? fallback : h;
     }
 
-    private static void handleAccountLogin(HttpExchange ex, byte[] body, String advertiseHost,
+    private static void handleAccountLogin(MiniHttpServer.Exchange ex, byte[] body, String advertiseHost,
                                            int lobbyPort, AccountManager accounts) throws IOException {
         try {
             if (!"POST".equals(ex.getRequestMethod())) throw new IllegalArgumentException("请使用 POST 登录");
@@ -142,7 +146,7 @@ public final class HttpServers {
         }
     }
 
-    private static void sendLoginError(HttpExchange ex, int code, String message) throws IOException {
+    private static void sendLoginError(MiniHttpServer.Exchange ex, int code, String message) throws IOException {
         Map<String, Object> err = new LinkedHashMap<>();
         err.put("RetCode", code);
         err.put("Message", message);
@@ -151,7 +155,7 @@ public final class HttpServers {
                 JsonMini.stringify(err, false).getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void sendLoginResponse(HttpExchange ex, LocalSave save, String advertiseHost,
+    private static void sendLoginResponse(MiniHttpServer.Exchange ex, LocalSave save, String advertiseHost,
                                            int lobbyPort, AccountManager accounts) throws IOException {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("RetCode", 0);
@@ -166,12 +170,12 @@ public final class HttpServers {
 
     private static Map<String, String> parseQuery(String raw) {
         Map<String, String> map = new LinkedHashMap<>();
-        if (raw == null || raw.isBlank()) return map;
+        if (raw == null || Compat.isBlank(raw)) return map;
         for (String pair : raw.split("&")) {
             int eq = pair.indexOf('=');
             if (eq > 0) {
-                String k = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
-                String v = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                String k = Compat.urlDecode(pair.substring(0, eq));
+                String v = Compat.urlDecode(pair.substring(eq + 1));
                 map.put(k, v);
             }
         }
@@ -179,7 +183,7 @@ public final class HttpServers {
     }
 
     private static long parseLong(String s, long def) {
-        if (s == null || s.isBlank()) return def;
+        if (s == null || Compat.isBlank(s)) return def;
         try {
             return Long.parseLong(s.trim());
         } catch (NumberFormatException e) {
@@ -278,15 +282,15 @@ public final class HttpServers {
                 """;
     }
 
-    private static void handleNotice(HttpExchange ex) throws IOException {
-        byte[] reqBody = ex.getRequestBody().readAllBytes();
+    private static void handleNotice(MiniHttpServer.Exchange ex) throws IOException {
+        byte[] reqBody = readRequestBody(ex);
         String preview = new String(reqBody, 0, Math.min(reqBody.length, 200), StandardCharsets.UTF_8);
         System.out.printf("[HTTP-NOTICE] %s %s body=%s%n", ex.getRequestMethod(), ex.getRequestURI(), preview);
         byte[] payload = "{\"result\":0,\"content\":[]}".getBytes(StandardCharsets.UTF_8);
         send(ex, "application/json; charset=utf-8", payload);
     }
 
-    private static void send(HttpExchange ex, String contentType, byte[] payload) throws IOException {
+    private static void send(MiniHttpServer.Exchange ex, String contentType, byte[] payload) throws IOException {
         ex.getResponseHeaders().set("Content-Type", contentType);
         ex.sendResponseHeaders(200, payload.length);
         try (OutputStream os = ex.getResponseBody()) {

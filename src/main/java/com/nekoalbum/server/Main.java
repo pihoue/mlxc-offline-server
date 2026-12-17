@@ -1,7 +1,5 @@
 package com.nekoalbum.server;
 
-import com.sun.net.httpserver.HttpServer;
-
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 
@@ -16,7 +14,7 @@ public final class Main {
         int loginPort = 17810;
         int noticePort = 17610;
         int lobbyPort = 18080;
-        Path projectRoot = Path.of("..").toAbsolutePath().normalize();
+        Path projectRoot = java.nio.file.Paths.get("..").toAbsolutePath().normalize();
         boolean selfTest = false;
         Long cliAccountId = null;
         String cliTemplate = "fresh_new";
@@ -28,7 +26,7 @@ public final class Main {
                 case "--login-port" -> loginPort = Integer.parseInt(args[++i]);
                 case "--notice-port" -> noticePort = Integer.parseInt(args[++i]);
                 case "--lobby-port" -> lobbyPort = Integer.parseInt(args[++i]);
-                case "--project-root" -> projectRoot = Path.of(args[++i]).toAbsolutePath().normalize();
+                case "--project-root" -> projectRoot = java.nio.file.Paths.get(args[++i]).toAbsolutePath().normalize();
                 case "--account" -> cliAccountId = Long.parseLong(args[++i]);
                 case "--template" -> cliTemplate = args[++i];
                 case "--self-test" -> selfTest = true;
@@ -38,8 +36,8 @@ public final class Main {
 
         // Auto-detect project root if launched from repo root (contains unpacked/)
         if (!projectRoot.resolve("unpacked").toFile().isDirectory()
-                && Path.of(".").toAbsolutePath().normalize().resolve("unpacked").toFile().isDirectory()) {
-            projectRoot = Path.of(".").toAbsolutePath().normalize();
+                && java.nio.file.Paths.get(".").toAbsolutePath().normalize().resolve("unpacked").toFile().isDirectory()) {
+            projectRoot = java.nio.file.Paths.get(".").toAbsolutePath().normalize();
         }
 
         long t0 = System.currentTimeMillis();
@@ -79,8 +77,8 @@ public final class Main {
             return;
         }
 
-        HttpServer loginSrv = HttpServers.startLoginServer(bindHost, loginPort, advertiseHost, noticePort, lobbyPort, accounts);
-        HttpServer noticeSrv = HttpServers.startNoticeServer(bindHost, noticePort);
+        MiniHttpServer loginSrv = HttpServers.startLoginServer(bindHost, loginPort, advertiseHost, noticePort, lobbyPort, accounts);
+        MiniHttpServer noticeSrv = HttpServers.startNoticeServer(bindHost, noticePort);
         LobbyTcpServer lobbySrv = new LobbyTcpServer(bindHost, lobbyPort, tables, accounts, builders);
         lobbySrv.start();
 

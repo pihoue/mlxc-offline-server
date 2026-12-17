@@ -14,7 +14,7 @@ public final class JsonMini {
     }
 
     public static Object parse(String json) {
-        if (json == null || json.isBlank()) return null;
+        if (json == null || Compat.isBlank(json)) return null;
         JsonMini p = new JsonMini(json);
         p.skipWs();
         return p.parseValue();
@@ -178,7 +178,7 @@ public final class JsonMini {
                 first = false;
                 if (nextIndent >= 0) {
                     sb.append('\n');
-                    sb.append(" ".repeat(nextIndent));
+                    sb.append(Compat.repeat(" ", nextIndent));
                 }
                 writeEscaped(sb, String.valueOf(e.getKey()));
                 sb.append(nextIndent >= 0 ? ": " : ":");
@@ -186,7 +186,7 @@ public final class JsonMini {
             }
             if (indent >= 0) {
                 sb.append('\n');
-                sb.append(" ".repeat(indent));
+                sb.append(Compat.repeat(" ", indent));
             }
             sb.append('}');
         } else if (obj instanceof Collection<?> col) {
@@ -209,13 +209,13 @@ public final class JsonMini {
                 first = false;
                 if (nextIndent >= 0) {
                     sb.append('\n');
-                    sb.append(" ".repeat(nextIndent));
+                    sb.append(Compat.repeat(" ", nextIndent));
                 }
                 writeVal(sb, item, nextIndent);
             }
             if (nextIndent >= 0) {
                 sb.append('\n');
-                sb.append(" ".repeat(indent));
+                sb.append(Compat.repeat(" ", indent));
             }
             sb.append(']');
         } else {

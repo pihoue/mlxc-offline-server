@@ -72,7 +72,7 @@ public final class LocalSave {
             d.put("entrust_quest_id", 1L);
             d.put("entrust_group_id", 1L);
             d.put("entrust_finished_quests", new ArrayList<>());
-            d.put("unlocked_nekos", new ArrayList<>(List.of((long) STARTER_NEKO_TYPE_ID))); // starter catgirl: 琉璃 (1014)
+            d.put("unlocked_nekos", new ArrayList<>(Compat.listOf((long) STARTER_NEKO_TYPE_ID))); // starter catgirl: 琉璃 (1014)
             int starterBg = tables.nekoDefaultBgIds.getOrDefault(STARTER_NEKO_TYPE_ID, 0);
             if (starterBg > 0) {
                 Map<String, Object> bgMap = new LinkedHashMap<>();
@@ -309,7 +309,7 @@ public final class LocalSave {
         }
         Map<String, Object> loaded;
         try {
-            loaded = JsonMini.parseObject(Files.readString(source, StandardCharsets.UTF_8));
+            loaded = JsonMini.parseObject(Compat.readString(source));
         } catch (IOException | RuntimeException ex) {
             System.err.println("[SAVE] Failed to load " + source + ": " + ex.getMessage());
             ensureFreshStarterItems(base);
@@ -330,11 +330,11 @@ public final class LocalSave {
         try {
             if (savePath.getParent() != null) Files.createDirectories(savePath.getParent());
             Path tmp = savePath.resolveSibling(savePath.getFileName() + ".tmp");
-            Files.writeString(tmp, JsonMini.stringify(snapshot, true), StandardCharsets.UTF_8);
+            Compat.writeString(tmp, JsonMini.stringify(snapshot, true));
             Files.move(tmp, savePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException ex) {
             try {
-                Files.writeString(savePath, JsonMini.stringify(snapshot, true), StandardCharsets.UTF_8);
+                Compat.writeString(savePath, JsonMini.stringify(snapshot, true));
             } catch (IOException e2) {
                 System.err.println("[SAVE] Failed to persist " + savePath + ": " + e2.getMessage());
             }
@@ -368,7 +368,7 @@ public final class LocalSave {
 
     public synchronized List<Integer> getUnlockedNekoTypeIds() {
         if (isFullTest()) return tables.playableNekoTypeIds;
-        List<Integer> raw = getIntList("unlocked_nekos", List.of());
+        List<Integer> raw = getIntList("unlocked_nekos", Compat.listOf());
         List<Integer> filtered = new ArrayList<>(raw.size());
         for (int nid : raw) {
             GameTables.NekoBasicCfg cfg = tables.nekoBasics.get(nid);
@@ -391,21 +391,21 @@ public final class LocalSave {
     public synchronized List<Integer> getUnlockedMusicIds() {
         if (isFullTest()) return tables.allMusicIds;
         LinkedHashSet<Integer> merged = new LinkedHashSet<>(tables.bornMusicIds);
-        merged.addAll(getIntList("unlocked_musics", List.of()));
+        merged.addAll(getIntList("unlocked_musics", Compat.listOf()));
         return new ArrayList<>(merged);
     }
 
     public synchronized List<Integer> getUnlockedDanceActions(int nekoTypeId) {
         if (isFullTest()) return tables.allDanceActionIds;
         LinkedHashSet<Integer> merged = new LinkedHashSet<>(tables.getDefaultBornActions(nekoTypeId));
-        merged.addAll(getIntList("unlocked_dance_actions", List.of()));
+        merged.addAll(getIntList("unlocked_dance_actions", Compat.listOf()));
         return new ArrayList<>(merged);
     }
 
     public synchronized List<Integer> getUnlockedFunctionIds() {
         if (isFullTest()) return tables.allFunctionIds;
         LinkedHashSet<Integer> merged = new LinkedHashSet<>(tables.starterFunctionIds);
-        merged.addAll(getIntList("unlocked_functions", List.of()));
+        merged.addAll(getIntList("unlocked_functions", Compat.listOf()));
         int curQid = getEntrustQuestId();
         int curGrp = getEntrustGroupId();
         for (GameTables.FunctionUnlockRule rule : tables.functionUnlockRules) {
@@ -502,7 +502,7 @@ public final class LocalSave {
 
     public synchronized List<Integer> getUnlockedCgIds() {
         if (isFullTest()) return tables.allCgIds;
-        return getIntList("unlocked_cgs", List.of());
+        return getIntList("unlocked_cgs", Compat.listOf());
     }
 
     public synchronized void put(String key, Object val) {
@@ -645,7 +645,7 @@ public final class LocalSave {
         Map<Integer, Integer> remaining = new LinkedHashMap<>();
         for (Map.Entry<Integer, Integer> food : foods.entrySet()) {
             int count = getPropCount(food.getKey(), defaultCount);
-            if (count < food.getValue()) return Map.of();
+            if (count < food.getValue()) return Compat.mapOf();
             remaining.put(food.getKey(), count - food.getValue());
         }
         Map<String, Object> backpack = getOrCreateMap("backpack");
