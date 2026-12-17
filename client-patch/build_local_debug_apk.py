@@ -245,14 +245,13 @@ def main():
         raise SystemExit(f"找不到原始 APK: {args.src_apk}\n请使用 --src-apk 指定路径。")
     out_dir = os.path.dirname(os.path.abspath(args.out_apk))
     os.makedirs(out_dir, exist_ok=True)
-    if os.path.exists(args.out_apk):
-        os.remove(args.out_apk)
-
     print(f"[BUILD] Source: {args.src_apk}", flush=True)
     print(f"[BUILD] Host  : {args.host}", flush=True)
     copy_zip_fast(args.src_apk, args.out_apk, args.host)
     ensure_keystore(args.keystore)
     sign_apk(args.out_apk, args.keystore)
+    if not zipfile.is_zipfile(args.out_apk):
+        raise SystemExit(f"[ERROR] Output APK is not a valid zip/APK: {args.out_apk}")
     print(f"[DONE] {args.out_apk} ({os.path.getsize(args.out_apk):,} bytes)", flush=True)
 
 

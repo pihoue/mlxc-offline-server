@@ -269,6 +269,25 @@ local function showLoginBox(forceOpen)
     end
 end
 
+local function getLoginServerInfo()
+    local loginUrl = ""
+    if _G.HttpHelper and _G.HttpHelper.GetLoginServerURL then
+        local ok, u = pcall(_G.HttpHelper.GetLoginServerURL)
+        if ok and u ~= nil then
+            loginUrl = trim(u)
+        end
+    end
+    loginUrl = loginUrl:gsub("/+$", "")
+    if loginUrl == "" then
+        loginUrl = "http://127.0.0.1:17810"
+    end
+    local host = loginUrl:match("^%a+://([^/:]+)")
+    if host == nil or host == "" then
+        host = "127.0.0.1"
+    end
+    return loginUrl, host
+end
+
 local function submitAccountLogin(createAccount)
     logInfo("Button clicked submitAccountLogin(create=%s)", tostring(createAccount))
     if loginBusy then
@@ -286,14 +305,7 @@ local function submitAccountLogin(createAccount)
         return
     end
 
-    local loginUrl = "http://10.0.2.2:17810"
-    if _G.HttpHelper and _G.HttpHelper.GetLoginServerURL then
-        local ok, u = pcall(_G.HttpHelper.GetLoginServerURL)
-        if ok and u ~= nil and trim(u) ~= "" then
-            loginUrl = trim(u)
-        end
-    end
-    loginUrl = loginUrl:gsub("/+$", "")
+    local loginUrl, serverHost = getLoginServerInfo()
 
     loginBusy = true
     setStatusText(createAccount and "正在创建并登录..." or "正在登录...", false)
@@ -643,12 +655,13 @@ SDKManager.SDKSendMsgToServer = function(msgId, url, data)
     local u = tostring(url or "")
     local msgStr = tostring(msgId or "")
     if string.find(u, "gameuser/login", 1, true) then
+        local _, serverHost = getLoginServerInfo()
         local resp = {
             RetCode = 0,
             AccountID = currentAccountId or "100001",
             AccountName = currentAccountName or (currentAccountId or "100001"),
             Token = currentToken or "local_dev_token",
-            LobbyAddr = "10.0.2.2",
+            LobbyAddr = serverHost or "127.0.0.1",
             LobbyPort = 18080,
             Newbie = pendingLoginResp and pendingLoginResp.Newbie or false,
         }

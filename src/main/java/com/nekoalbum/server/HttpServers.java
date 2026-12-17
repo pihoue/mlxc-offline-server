@@ -81,28 +81,45 @@ public final class HttpServers {
             return;
         }
         if ("/local/login".equals(rawPath)) {
-            handleAccountLogin(ex, reqBody, advertiseHost, lobbyPort, accounts);
+            handleAccountLogin(ex, reqBody, requestHost(ex, advertiseHost), lobbyPort, accounts);
             return;
         }
 
         String preview = new String(reqBody, 0, Math.min(reqBody.length, 300), StandardCharsets.UTF_8);
         System.out.printf("[HTTP-LOGIN] %s %s body=%s%n", ex.getRequestMethod(), path, preview);
 
+        // Reply with the host the client actually used (10.0.2.2 for emulator, 127.0.0.1 via adb reverse,
+        // or a LAN IP for real devices) so LobbyAddr/URLs are always reachable from that device.
+        String clientHost = requestHost(ex, advertiseHost);
+
         if (pathL.contains("version") && (pathL.contains(".bin") || pathL.contains(".xml"))) {
             String xml = String.format(
                     "<version current=\"1.13.6.0\" loginURL=\"http://%s:%d\" noticeServerUrl=\"http://%s:%d/read_notice.py\" bugReportUrl=\"http://%s:%d/bugreport\" bugMaxLength=\"50000\" />",
-                    advertiseHost, loginPort, advertiseHost, noticePort, advertiseHost, loginPort
+                    clientHost, loginPort, clientHost, noticePort, clientHost, loginPort
             );
             send(ex, "application/xml; charset=utf-8", xml.getBytes(StandardCharsets.UTF_8));
             return;
         }
         if (pathL.contains("sdkconfig")) {
-            String xml = String.format("<SDKConfig SDKLoginURL=\"http://%s:%d/\" gameId=\"10001\" />", advertiseHost, loginPort);
+            String xml = String.format("<SDKConfig SDKLoginURL=\"http://%s:%d/\" gameId=\"10001\" />", clientHost, loginPort);
             send(ex, "application/xml; charset=utf-8", xml.getBytes(StandardCharsets.UTF_8));
             return;
         }
 
-        sendLoginResponse(ex, accounts.getActiveSave(), advertiseHost, lobbyPort, accounts);
+        sendLoginResponse(ex, accounts.getActiveSave(), clientHost, lobbyPort, accounts);
+    }
+
+    private static String requestHost(HttpExchange ex, String fallback) {
+        String h = ex.getRequestHeaders().getFirst("Host");
+        if (h == null || h.isBlank()) return fallback;
+        h = h.trim();
+        if (h.startsWith("[")) {
+            int end = h.indexOf(']');
+            if (end > 0) return h.substring(0, end + 1);
+        }
+        int colon = h.indexOf(':');
+        if (colon > 0) h = h.substring(0, colon);
+        return h.isBlank() ? fallback : h;
     }
 
     private static void handleAccountLogin(HttpExchange ex, byte[] body, String advertiseHost,

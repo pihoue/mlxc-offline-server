@@ -36,6 +36,25 @@
    ```
 4. 在游戏登录弹窗输入账号名，点击「创建并登录」（首次）或「登录」。首次登录会自动在服务端创建独立存档。
 
+### 真机 USB 模式（127.0.0.1 + adb reverse）
+
+`10.0.2.2` 只对 Android 模拟器有效，真机上无法访问；真机上的 `127.0.0.1` 则是手机自身。真机通过 USB 调试连接时，可生成指向回环地址的 APK 并做端口转发：
+
+```powershell
+# 生成真机 USB 补丁 APK
+python client-patch\build_local_debug_apk.py --host 127.0.0.1 --out-apk build\mlxc_local_debug_usb.apk
+
+# 将手机 17810/17610/18080 端口反向转发到电脑服务端
+adb reverse tcp:17810 tcp:17810
+adb reverse tcp:17610 tcp:17610
+adb reverse tcp:18080 tcp:18080
+adb push client-patch\local_override.lua /sdcard/Android/data/com.sevendoc.mlxc.aligames/files/local_override.lua
+adb install -r build\mlxc_local_debug_usb.apk
+adb shell monkey -p com.sevendoc.mlxc.aligames -c android.intent.category.LAUNCHER 1
+```
+
+也可改用电脑局域网 IP（手机与电脑同一 Wi-Fi，`--host 192.168.x.x`，并在防火墙放行 `17810/17610/18080`）。服务端会根据客户端请求的 `Host` 头自动返回可达的 `LobbyAddr` 与配置地址，无需改服务端启动参数。
+
 ## 补丁原理摘要
 
 - `Config.txt` / `SDKConfig.txt` / `_65_developer_config.properties`：把官方已下线的 CDN、公告、SDK 登录地址原地改写为本地服务端 `<host>:17810` / `<host>:17610`（保持字节长度不变，不改变 APK 其他结构）。
