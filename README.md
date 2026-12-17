@@ -7,7 +7,7 @@
 ## 快速开始
 
 - **环境要求**：JDK 21+（本机已验证 JDK 25.0.5 LTS）
-- **一键编译打包**：
+- **一键编译打包**（项目内统一输出到 `..\build\server\neko-server.jar`；单独克隆本仓库时输出到 `dist\neko-server.jar`）：
   ```powershell
   .\build.ps1
   ```
@@ -17,7 +17,7 @@
   ```
 - **仅运行自检（验证表加载与登录包体 < 65,000 字节）**：
   ```powershell
-  java -jar .\dist\neko-server.jar --self-test --project-root ..
+  java -jar ..\build\server\neko-server.jar --self-test --project-root ..
   ```
 - **查看当前存档列表 / 创建账号**：
   ```powershell

@@ -27,8 +27,11 @@
 ├── tools/proto_enums.json
 ├── build/local_override.lua          # 客户端覆盖脚本（仓库 client-patch/local_override.lua 为同一份）
 ├── android-build-tools/              # Android 构建工具（见下）
-├── build/                            # 打包中间产物
-└── release/                          # 打包输出
+├── build/                            # 唯一构建目录
+│   ├── server/neko-server.jar        #   服务端 jar（build.ps1 输出）
+│   ├── mlxc_embedded.apk             #   单 APK 内嵌服务端产物
+│   └── embedded/                     #   构建中间产物（成功后自动清理）
+└── release/                          # 最终交付副本
 ```
 
 如果克隆到其他目录名，可传入 `--project-root <含 unpacked/ 的项目根>`。
@@ -85,10 +88,10 @@ python server-java\packaging\tools\build_embedded_apk.py --project-root F:\miaol
 
 ## 产物
 
-- `build/mlxc_embedded.apk`：客户端 + 内置服务端（`classes3.dex`，`minSdk 26`，客户端连接 `127.0.0.1`；首次启动自动解包 `server-data` 并写入 `local_override.lua`）。
-- `release/mlxc-offline/` 与 `release/mlxc-offline.zip`：电脑 Java 服务端 + 模拟器 APK + 真机 USB APK + 一键启动脚本（旧方案整合包）。
+- `build/mlxc_embedded.apk`：客户端 + 内置服务端（`classes3.dex`，`minSdk 26`，客户端连接 `127.0.0.1`；首次启动自动解包 `server-data` 并写入 `local_override.lua`）；构建成功后 `build/embedded/` 中间产物自动清理。
+- `release/mlxc-offline/` 与 `release/mlxc-offline.zip`：电脑 Java 服务端 + 模拟器 APK + 真机 USB APK + 一键启动脚本（旧方案整合包，按需运行 `package_release.py` 重新生成）。
 
 注意事项：
 
 - `client-patch/build_local_debug_apk.py` 首次运行会生成 `build/local_debug.keystore`（仅本地调试签名，已在 `.gitignore` 中排除，不会入库）。
-- `build/`、`release/`、`android-build-tools/` 下的产物与工具链均不入库；请仅上传/分享脚本，不要公开分发原始或修改后的客户端 APK。
+- `build/`、`release/`、`android-build-tools/` 下的产物与工具链均不入库；`build/` 是唯一构建目录（不再生成 `server-java/out`、`server-java/dist`）。请仅上传/分享脚本，不要公开分发原始或修改后的客户端 APK。

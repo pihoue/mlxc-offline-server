@@ -12,7 +12,7 @@ All client URLs point to 127.0.0.1 (loopback inside the same Android device/proc
 
 Prerequisites:
   - android-8.0.0/android.jar, android-34/android.jar, android-15/lib/d8.jar under android-build-tools/
-  - compiled classes under build/embed-classes (see tools/build_embedded_apk.py --compile)
+  - intermediates under build/embedded/ (auto-cleaned after success; use --keep-intermediates to keep)
 Run this script with --compile to do javac + d8 automatically before packaging.
 """
 
@@ -219,8 +219,8 @@ def patch_manifest(d, provider_class, authority, min_sdk=26):
 # ---------------- build steps ----------------
 
 def compile_server_dex():
-    classes_dir = os.path.join(ROOT, "build", "embed-classes")
-    dex_dir = os.path.join(ROOT, "build", "embed-dex")
+    classes_dir = os.path.join(ROOT, "build", "embedded", "classes")
+    dex_dir = os.path.join(ROOT, "build", "embedded", "dex")
     if os.path.exists(classes_dir):
         shutil.rmtree(classes_dir)
     if os.path.exists(dex_dir):
@@ -245,7 +245,7 @@ def compile_server_dex():
         for f in fs:
             if f.endswith(".class"):
                 class_files.append(os.path.join(dp, f))
-    argfile = os.path.join(ROOT, "build", "embed-classes.txt")
+    argfile = os.path.join(ROOT, "build", "embedded", "classes.txt")
     with open(argfile, "w", encoding="utf-8") as f:
         f.write("\n".join(class_files) + "\n")
     print(f"[D8] dexing {len(class_files)} classes, min-api 26", flush=True)
@@ -278,7 +278,7 @@ def build_data_zip():
             "server-data/lang_CN.lua",
         )
     data = buf.getvalue()
-    out = os.path.join(ROOT, "build", "neko-server-data.zip")
+    out = os.path.join(ROOT, "build", "embedded", "neko-server-data.zip")
     with open(out, "wb") as f:
         f.write(data)
     print(f"[DATA] {count} tables + proto_enums.json + lang_CN.lua -> {out} ({len(data):,} bytes)", flush=True)
@@ -294,9 +294,9 @@ def build_embedded_apk(args):
 
     if args.compile:
         compile_server_dex()
-    dex_path = os.path.join(ROOT, "build", "embed-dex", "classes.dex")
+    dex_path = os.path.join(ROOT, "build", "embedded", "dex", "classes.dex")
     if not os.path.exists(dex_path):
-        raise SystemExit("Missing build/embed-dex/classes.dex; run with --compile or run compile step first")
+        raise SystemExit("Missing build/embedded/dex/classes.dex; run with --compile (intermediates are cleaned after each build)")
     data_zip = build_data_zip()
     with open(dex_path, "rb") as f:
         dex_bytes = f.read()
@@ -308,7 +308,8 @@ def build_embedded_apk(args):
 
     manifest_orig = zipfile.ZipFile(src_apk).read("AndroidManifest.xml")
     manifest_new = patch_manifest(manifest_orig, PROVIDER_CLASS, PROVIDER_AUTHORITY, min_sdk=26)
-    with open(os.path.join(ROOT, "build", "embedded_AndroidManifest.xml"), "wb") as f:
+    os.makedirs(os.path.join(ROOT, "build", "embedded"), exist_ok=True)
+    with open(os.path.join(ROOT, "build", "embedded", "AndroidManifest.xml"), "wb") as f:
         f.write(manifest_new)
     print(f"[MANIFEST] {len(manifest_orig)} -> {len(manifest_new)} bytes (provider injected, minSdk=26)", flush=True)
 
@@ -360,6 +361,9 @@ def build_embedded_apk(args):
     base.sign_apk(out_apk, keystore)
     if not zipfile.is_zipfile(out_apk):
         raise SystemExit(f"[ERROR] Output is not a valid APK: {out_apk}")
+    if not args.keep_intermediates:
+        shutil.rmtree(os.path.join(ROOT, "build", "embedded"), ignore_errors=True)
+        print("[CLEAN] removed build/embedded intermediates", flush=True)
     print(f"[DONE] {out_apk} ({os.path.getsize(out_apk):,} bytes)", flush=True)
 
 
@@ -370,6 +374,7 @@ def main():
     ap.add_argument("--keystore", default="")
     ap.add_argument("--compile", action="store_true", help="compile Java sources to DEX before packaging")
     ap.add_argument("--project-root", default="", help="项目根目录（含 unpacked/、decompiled/、tools/；默认自动探测）")
+    ap.add_argument("--keep-intermediates", action="store_true", help="保留 build/embedded/ 中间产物（默认构建成功后清理）")
     args = ap.parse_args()
     global ROOT, TOOLS, ANDROID26_JAR, ANDROID34_JAR, D8_JAR
     if args.project_root:

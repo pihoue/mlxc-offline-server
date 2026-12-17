@@ -90,9 +90,11 @@ def build_package(args):
     # 2) server/
     server_dir = os.path.join(pkg, "server")
     os.makedirs(server_dir, exist_ok=True)
-    jar_src = os.path.join(REPO_ROOT, "dist", "neko-server.jar")
+    jar_src = os.path.join(ROOT, "build", "server", "neko-server.jar")
     if not os.path.exists(jar_src):
-        raise SystemExit(f"Missing built jar: {jar_src}")
+        jar_src = os.path.join(REPO_ROOT, "dist", "neko-server.jar")
+    if not os.path.exists(jar_src):
+        raise SystemExit(f"Missing built jar: {os.path.join(ROOT, 'build', 'server', 'neko-server.jar')} (run build.ps1 first)")
     shutil.copy2(jar_src, os.path.join(server_dir, "neko-server.jar"))
     write_bom_ps1(os.path.join(TEMPLATES, "run.ps1"), os.path.join(server_dir, "run.ps1"))
     shutil.copy2(os.path.join(TEMPLATES, "run.bat"), os.path.join(server_dir, "run.bat"))
