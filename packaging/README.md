@@ -25,13 +25,12 @@
 │   └── table_data/*.bytes            # 308 个原表
 ├── decompiled/lua/Define/languageTables/lang_CN.lua
 ├── tools/proto_enums.json
-├── build/local_override.lua          # 客户端覆盖脚本（仓库 client-patch/local_override.lua 为同一份）
 ├── android-build-tools/              # Android 构建工具（见下）
 ├── build/                            # 唯一构建目录
 │   ├── server/neko-server.jar        #   服务端 jar（build.ps1 输出）
-│   ├── mlxc_embedded.apk             #   单 APK 内嵌服务端产物
+│   ├── mlxc_embedded.apk             #   单 APK 内嵌服务端产物（交付物）
 │   └── embedded/                     #   构建中间产物（成功后自动清理）
-└── release/                          # 最终交付副本
+└── release/                          # 可选：旧方案整合包输出（按需生成）
 ```
 
 如果克隆到其他目录名，可传入 `--project-root <含 unpacked/ 的项目根>`。

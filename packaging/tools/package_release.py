@@ -137,9 +137,9 @@ def build_package(args):
     usb_apk_dst = os.path.join(client_dir, "mlxc_local_debug_usb.apk")
     copy_apk(usb_apk_src, usb_apk_dst, "USB APK")
 
-    override_src = os.path.join(ROOT, "build", "local_override.lua")
+    override_src = os.path.join(REPO_ROOT, "client-patch", "local_override.lua")
     if not os.path.exists(override_src):
-        override_src = os.path.join(REPO_ROOT, "client-patch", "local_override.lua")
+        override_src = os.path.join(ROOT, "build", "local_override.lua")
     shutil.copy2(override_src, os.path.join(client_dir, "local_override.lua"))
     patch_dst = os.path.join(client_dir, "patch")
     patch_src = os.path.join(REPO_ROOT, "client-patch")

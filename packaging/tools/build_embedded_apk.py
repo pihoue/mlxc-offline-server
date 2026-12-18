@@ -300,9 +300,9 @@ def build_embedded_apk(args):
     data_zip = build_data_zip()
     with open(dex_path, "rb") as f:
         dex_bytes = f.read()
-    override_path = os.path.join(ROOT, "build", "local_override.lua")
+    override_path = os.path.join(REPO_ROOT, "client-patch", "local_override.lua")
     if not os.path.exists(override_path):
-        override_path = os.path.join(REPO_ROOT, "client-patch", "local_override.lua")
+        override_path = os.path.join(ROOT, "build", "local_override.lua")
     with open(override_path, "rb") as f:
         override_bytes = f.read()
 

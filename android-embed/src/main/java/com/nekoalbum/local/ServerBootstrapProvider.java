@@ -19,6 +19,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -61,12 +63,7 @@ public final class ServerBootstrapProvider extends ContentProvider {
             File root = new File(ctx.getFilesDir(), "neko-server");
             if (!root.exists()) root.mkdirs();
 
-            int versionCode = 0;
-            try {
-                PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
-                versionCode = pi.versionCode;
-            } catch (Exception ignored) {}
-            String want = versionCode + ":" + BUNDLE_REV;
+            String want = dataSignature(ctx);
             File marker = new File(root, "bundle.version");
             String have = readText(marker);
             if (!root.isDirectory() || !want.equals(have) || !new File(root, "server-data/table_data").isDirectory()) {
@@ -127,7 +124,8 @@ public final class ServerBootstrapProvider extends ContentProvider {
                 data = bos.toByteArray();
             }
             File target = new File(ext, "local_override.lua");
-            if (target.exists() && target.length() == data.length) {
+            byte[] existing = readBytes(target);
+            if (existing != null && Arrays.equals(existing, data)) {
                 return;
             }
             try (OutputStream os = new FileOutputStream(target)) {
@@ -136,6 +134,40 @@ public final class ServerBootstrapProvider extends ContentProvider {
             Log.i(TAG, "Deployed local_override.lua -> " + target.getAbsolutePath());
         } catch (Throwable t) {
             Log.w(TAG, "Failed to deploy local_override.lua", t);
+        }
+    }
+
+    private static String dataSignature(Context ctx) {
+        int versionCode = 0;
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            versionCode = pi.versionCode;
+        } catch (Exception ignored) {}
+        long crc = 0L;
+        long total = 0L;
+        try (InputStream raw = ctx.getAssets().open(DATA_ASSET_ZIP)) {
+            CRC32 digest = new CRC32();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = raw.read(buf)) > 0) {
+                digest.update(buf, 0, n);
+                total += n;
+            }
+            crc = digest.getValue();
+        } catch (IOException ignored) {}
+        return versionCode + ":" + BUNDLE_REV + ":" + total + ":" + crc;
+    }
+
+    private static byte[] readBytes(File f) {
+        if (!f.isFile()) return null;
+        try (InputStream in = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        } catch (IOException e) {
+            return null;
         }
     }
 

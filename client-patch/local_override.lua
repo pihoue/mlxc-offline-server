@@ -662,7 +662,7 @@ SDKManager.SDKSendMsgToServer = function(msgId, url, data)
             AccountName = currentAccountName or (currentAccountId or "100001"),
             Token = currentToken or "local_dev_token",
             LobbyAddr = serverHost or "127.0.0.1",
-            LobbyPort = 18080,
+            LobbyPort = (pendingLoginResp and tonumber(pendingLoginResp.LobbyPort)) or 18080,
             Newbie = pendingLoginResp and pendingLoginResp.Newbie or false,
         }
         return true, tostring(msgId), _G.json and _G.json.encode(resp) or "{}"

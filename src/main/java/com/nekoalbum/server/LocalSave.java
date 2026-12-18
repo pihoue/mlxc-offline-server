@@ -554,6 +554,16 @@ public final class LocalSave {
         save();
     }
 
+    @SuppressWarnings("unchecked")
+    public synchronized void removeInt(String key, int val) {
+        Object v = data.get(key);
+        if (!(v instanceof List<?> l) || l.isEmpty()) return;
+        List<Object> list = (List<Object>) l;
+        if (list.removeIf(o -> o instanceof Number n && n.intValue() == val)) {
+            save();
+        }
+    }
+
     public synchronized int getPropCount(int propId, int defaultCount) {
         return getCounterMap("backpack", String.valueOf(propId), defaultCount);
     }
@@ -807,6 +817,23 @@ public final class LocalSave {
         card.put("ts", System.currentTimeMillis() / 1000L);
         list.add(card);
         save();
+    }
+
+    public synchronized List<Map<String, Object>> getCustomPostcardsSnapshot() {
+        Object raw = data.get("custom_postcards");
+        List<Map<String, Object>> res = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : m.entrySet()) {
+                        copy.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                    res.add(copy);
+                }
+            }
+        }
+        return res;
     }
 
     @SuppressWarnings("unchecked")
