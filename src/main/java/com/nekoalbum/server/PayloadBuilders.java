@@ -51,6 +51,19 @@ public final class PayloadBuilders {
         return w.toByteArray();
     }
 
+    /**
+     * RT_CAT 奖励：option_field 携带猫窝槽位（0..3），槽位 0 也必须显式编码，
+     * 否则客户端 CmdTravelReceiveReward 会用 nil 索引 catInfos 报错。
+     */
+    public byte[] buildCatRewardData(int catId, int count, int slot) {
+        ProtoWire.Writer w = ProtoWire.writer()
+                .writeSint(1, 4)
+                .writeInt(3, catId)
+                .writeInt(4, Math.max(1, count));
+        if (slot >= 0) w.writeInt(5, slot);
+        return w.toByteArray();
+    }
+
     public byte[] buildSingleNekoActions(int nekoId) {
         return buildSingleNekoActions(activeSave(), nekoId);
     }
@@ -645,8 +658,25 @@ public final class PayloadBuilders {
         return buildPlayerDataSync(save, changedProps, Compat.listOf(), updatedPhotoIds, false, false, true);
     }
 
-    public static ProtoWire.Writer buildCatRepoProto(LocalSave save) {
-        ProtoWire.Writer cr = ProtoWire.writer().writeSint(2, 10);
+    public int catDepotCapacity(LocalSave save, long now) {
+        int cap = Math.max(1, tables.commonInt("CATTERY_REPO_DEFAULT_CAPACITY", 40));
+        if (save.isMonthCardActive(1, now)) {
+            cap += Math.max(0, tables.commonInt("CATTERY_REPO_MONTH_CARD", 10));
+        }
+        return cap;
+    }
+
+    public int countCatDepotCats(LocalSave save) {
+        long total = 0L;
+        for (long cnt : save.getCounterMapSnapshot("cat_repo").values()) {
+            if (cnt > 0) total += cnt;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, total);
+    }
+
+    public ProtoWire.Writer buildCatRepoProto(LocalSave save) {
+        long now = System.currentTimeMillis() / 1000L;
+        ProtoWire.Writer cr = ProtoWire.writer().writeSint(2, catDepotCapacity(save, now));
         for (Map.Entry<String, Long> e : save.getCounterMapSnapshot("cat_repo").entrySet()) {
             try {
                 int tid = Integer.parseInt(e.getKey());
@@ -958,12 +988,11 @@ public final class PayloadBuilders {
                 if (typeId > 0) datas.writeBytes(5, buildPlayerNekomm(save, typeId));
             }
         }
-        if (includeCatteryAndRepo) {
-            for (int cid = 0; cid < 4; cid++) {
-                datas.writeBytes(6, buildSavedCattery(save, cid, now));
-            }
-            datas.writeMsg(29, buildCatRepoProto(save));
+        // 猫窝与猫蛋仓库数据体积很小，每次同步都附带完整快照，避免部分领奖/购买入口漏带标志导致客户端状态过期
+        for (int cid = 0; cid < 4; cid++) {
+            datas.writeBytes(6, buildSavedCattery(save, cid, now));
         }
+        datas.writeMsg(29, buildCatRepoProto(save));
         if (includeLimitNums) {
             datas.writeMsg(10, buildLimitNums(save, now, zeroTime));
         }
@@ -985,9 +1014,7 @@ public final class PayloadBuilders {
         if (includeDailyTour || includeDays) {
             writeDailyTourData(save, datas, 25);
         }
-        if (includeTreasures) {
-            writeTreasureInfoMsgs(save, datas, 26);
-        }
+        writeTreasureInfoMsgs(save, datas, 26);
         if (includeCredits) {
             writeCreditsExchangeData(save, datas, 32);
             writeVipData(save, datas, 34);
@@ -1089,7 +1116,7 @@ public final class PayloadBuilders {
         }
     }
 
-    ProtoWire.Writer buildPlotChapterSamsaraMsg(LocalSave save, int nekoId, int chapter, int ensurePid) {
+    public ProtoWire.Writer buildPlotChapterSamsaraMsg(LocalSave save, int nekoId, int chapter, int ensurePid) {
         List<Integer> completed = save.getIntList("completed_plots", Compat.listOf());
         int samsara = save.getCounterMap("plot_chapter_samsara", nekoId + "_" + chapter, 0);
         List<Integer> chapterPlots = tables.plotChaptersByNeko
@@ -1176,7 +1203,7 @@ public final class PayloadBuilders {
         }
     }
 
-    ProtoWire.Writer buildPersonalInfo(LocalSave save, long accountId) {
+    public ProtoWire.Writer buildPersonalInfo(LocalSave save, long accountId) {
         String name = save.getString("player_name", save.isFullTest() ? "LocalPlayer" : "新晋铲屎官");
         long defaultReg = (System.currentTimeMillis() / 1000L) - 86400L;
         ProtoWire.Writer w = ProtoWire.writer()
@@ -1193,7 +1220,7 @@ public final class PayloadBuilders {
         return w;
     }
 
-    ProtoWire.Writer buildRandomPlotData(LocalSave save, long now) {
+    public ProtoWire.Writer buildRandomPlotData(LocalSave save, long now) {
         ProtoWire.Writer w = ProtoWire.writer();
         int maxSms = Math.max(1, tables.commonInt("MESSAGE_PLOT_TIME_MAX", 1));
         for (int nekoId : tables.smsPlotNekoIds) {
@@ -1268,15 +1295,17 @@ public final class PayloadBuilders {
     }
 
     private void writeTreasureInfoMsgs(LocalSave save, ProtoWire.Writer target, int fieldNum) {
+        LinkedHashSet<Integer> owned = new LinkedHashSet<>(save.getUnlockedTreasureIds());
+        Map<String, Long> bag = save.getCounterMapSnapshot("backpack");
         for (int tid : tables.allTreasureIds) {
             int active = save.getCounterMap("treasure_active", String.valueOf(tid), 0);
-            int tlv = save.getCounterMap("treasure_level", String.valueOf(tid), active > 0 ? 1 : 0);
-            if (active > 0 || tlv > 0) {
-                target.writeMsg(fieldNum, ProtoWire.writer()
-                        .writeSint(1, tid)
-                        .writeSint(2, active)
-                        .writeSint(3, Math.max(1, tlv)));
-            }
+            int tlv = save.getCounterMap("treasure_level", String.valueOf(tid), 0);
+            long propCnt = bag.getOrDefault(String.valueOf(tid), 0L);
+            if (!owned.contains(tid) && active <= 0 && propCnt <= 0L) continue;
+            target.writeMsg(fieldNum, ProtoWire.writer()
+                    .writeSint(1, tid)
+                    .writeSint(2, active > 0 ? 1 : 0)
+                    .writeSint(3, active > 0 ? Math.max(1, tlv) : tlv));
         }
     }
 
@@ -1295,11 +1324,19 @@ public final class PayloadBuilders {
                 .toByteArray();
     }
 
-    byte[] buildSavedCattery(LocalSave save, int catteryId, long now) {
+    public boolean isCatterySlotUnlocked(LocalSave save, int zeroBasedSlotId) {
+        if (zeroBasedSlotId >= 0 && zeroBasedSlotId <= 2) return true;
+        return save.isFullTest() || isCatterySlotUnlockedByTreasure(save, zeroBasedSlotId);
+    }
+
+    public byte[] buildSavedCattery(LocalSave save, int catteryId, long now) {
         synchronized (save) {
             String slot = String.valueOf(catteryId);
             int state = save.getCounterMap("cattery_state", slot, 0);
-            if (state == 0) return buildCattery(catteryId, state, 0, 0, 0);
+            if (state == 0 || state == 4) {
+                if (!isCatterySlotUnlocked(save, catteryId)) return buildCattery(catteryId, 4, 0, 0, 0); // CS_LOCK
+                return buildCattery(catteryId, 0, 0, 0, 0);
+            }
             int breed = save.getCatteryBreed(slot);
             if (state == 1) return buildCattery(catteryId, state, breed, 0, 0);
             long endTime = save.getLongCounterMap("cattery_end_time", slot, 0L);

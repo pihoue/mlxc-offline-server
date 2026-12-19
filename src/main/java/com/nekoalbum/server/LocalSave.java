@@ -147,7 +147,24 @@ public final class LocalSave {
             }
         }
 
-        if (needsFirstHatch(target)) {
+        boolean otherSlotHasCat = false;
+        if (target.get("cat_repo") instanceof Map<?, ?> repo) {
+            for (Object v : repo.values()) {
+                if (v instanceof Number n && n.intValue() > 0) {
+                    otherSlotHasCat = true;
+                    break;
+                }
+            }
+        }
+        if (!otherSlotHasCat && target.get("cattery_state") instanceof Map<?, ?> st) {
+            for (int i = 1; i < 4; i++) {
+                if (intValue(st.get(String.valueOf(i)), 0) != 0) {
+                    otherSlotHasCat = true;
+                    break;
+                }
+            }
+        }
+        if (!otherSlotHasCat && needsFirstHatch(target)) {
             Map<String, Object> states = copyMap(target.get("cattery_state"));
             int state = intValue(states.get("0"), 0);
             if (state == 0 || state == 1) {
@@ -505,6 +522,16 @@ public final class LocalSave {
         return getIntList("unlocked_cgs", Compat.listOf());
     }
 
+    public synchronized List<Integer> getUnlockedTreasureIds() {
+        if (isFullTest()) return tables.allTreasureIds;
+        return getIntList("unlocked_treasures", Compat.listOf());
+    }
+
+    public synchronized boolean isMonthCardActive(int cardId, long now) {
+        if (getLongCounterMap("month_card_expire", String.valueOf(cardId), 0L) > now) return true;
+        return isFullTest();
+    }
+
     public synchronized void put(String key, Object val) {
         data.put(key, val);
         save();
@@ -646,11 +673,11 @@ public final class LocalSave {
         return (v instanceof Number n) ? n.intValue() : def;
     }
 
-    synchronized int getCatteryBreed(String slot) {
+    public synchronized int getCatteryBreed(String slot) {
         return getCounterMap("cattery_breed", slot, getCounterMap("cattery_type", slot, tables.starterCatBreedId));
     }
 
-    synchronized Map<Integer, Integer> startCatteryHatch(String slot, Map<Integer, Integer> foods, int defaultCount,
+    public synchronized Map<Integer, Integer> startCatteryHatch(String slot, Map<Integer, Integer> foods, int defaultCount,
                                                         int breed, int duration, long endTime, GameTables.CostItem reward, int pity) {
         Map<Integer, Integer> remaining = new LinkedHashMap<>();
         for (Map.Entry<Integer, Integer> food : foods.entrySet()) {
